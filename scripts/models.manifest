@@ -190,10 +190,15 @@
     },
     {
       "path": "ocr/ocr-48px-ctc/mit48pxctc_ocr_int8.onnx",
-      "size_bytes": 44937610,
-      "sha256": "1d482419af2654e1f51f31ebabea66f4278c865fb83f960b6b0140010813f353",
-      "source_url": "https://huggingface.co/banned404/mit48pxctc-ocr-onnx/resolve/main/mit48pxctc_ocr_int8.onnx",
-      "local_only": true
+      "size_bytes": 44968094,
+      "sha256": "d93b300ae032f1ee747db8322d7d6e5d05d15f7dc8c29f4d88fc9bc6cad9afa6",
+      "source_url": "https://huggingface.co/banned404/mit48pxctc-ocr-onnx/resolve/main/mit48pxctc_ocr.onnx",
+      "convert": {
+        "script": "scripts/converters/convert_ocr48px_int8.py",
+        "source_filename": "mit48pxctc_ocr.onnx",
+        "source_size_bytes": 166285293,
+        "source_sha256": "472acbbf9396f52fa1d7ed6605b2d6994fe280709b20ab8584dd38b0e6ba1168"
+      }
     },
     {
       "path": "coloring/manga_colorize_litert_npu_w8a8.tflite",

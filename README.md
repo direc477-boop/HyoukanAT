@@ -77,6 +77,43 @@ This independent fork is not affiliated with or endorsed by Houri, TachiyomiATVi
 
 ---
 
+## Device Compatibility, NPU SoCs & Reference Benchmarks
+
+### Minimum & Recommended Requirements
+- **Architecture:** `arm64-v8a` (64-bit ARM)
+- **Android Version:** Android 8.0 (API 26) minimum; **Android 12+ (API 31+)** recommended for LiteRT NPU SoC detection and AGSL colorization shaders.
+- **RAM:** 6 GB minimum; **8 GB+ recommended** for Manga LaMa FP16 inpainting and optional offline Fumeto translation.
+- **Storage:** ~1.5 GB free space (APK + extracted model cache + on-disk NPU compiled cache; ~2 GB if using Fumeto).
+
+### Reference Device Performance — Redmi Note 13 Pro 5G
+Measured on-device on a **Redmi Note 13 Pro 5G** (`Xiaomi 2312DRA50G`, **Snapdragon 7s Gen 2 / SM7435**, Hexagon HTP V73, Android 16) across text-dense comic/manga pages (`1280×1807` to `2039×2880`, including `.webp`, `.jpg`, and `.avif`):
+
+| Pipeline Stage | Backend Used | Measured Avg Time / Page |
+| --- | --- | ---: |
+| **RT-DETR Text/Bubble Detection** | ONNX `CPU_XNNPACK` | ~0.34 – 0.43 s |
+| **YOLO Panel Detection** | **LiteRT NPU** (`litert_npu_qualcomm`) | ~0.39 s |
+| **PaddleOCR v6 Line Detection (960)** | **LiteRT NPU** (`litert_npu_qualcomm`) | ~0.48 s |
+| **YOLO11 Bubble Segmentation** | **LiteRT NPU** (`litert_npu_qualcomm`) | ~0.65 s |
+| **Manga Colorization W8A8 (512×768)** | **LiteRT NPU** (`litert_npu_qualcomm`, 30-page avg) | ~1.13 – 1.23 s |
+| **Inpainting — Classical `FAST`** | CPU (`BubbleMedianDiffusion` + Telea) | ~2.86 s |
+| **Inpainting — AOT-GAN 512 FP16** | LiteRT GPU (+ flat-bubble bypass) | ~6.37 s |
+| **Inpainting — Manga LaMa FP16** | LiteRT GPU (+ flat-bubble bypass) | ~9.79 s |
+| **Typesetting / Overlay Render** | Canvas (`Comic Neue Bold`, SIL OFL) | ~0.50 s |
+
+*Note: First-run NPU compilation takes ~1–2.4 s per model and is cached on disk for subsequent sessions. Midrange/flagship SoCs newer than Snapdragon 7s Gen 2 (e.g. Snapdragon 8 Gen 2/3/Elite or Dimensity 8300/9300/9400) will generally run faster; older or non-NPU SoCs will be slower on GPU/CPU fallback.*
+
+### Compatible Processors (SoCs) with NPU Acceleration
+
+| Platform | NPU Runtime | Supported / Mapped SoCs | Representative Compatible Devices |
+| --- | --- | --- | --- |
+| **Qualcomm Snapdragon** | `litert-npu-runtime-qualcomm` (LiteRT 2.3.2) + QNN Runtime `2.52.0` | **Verified reference:** Snapdragon **7s Gen 2** (`SM7435`, HTP V73)<br>**Mapped Hexagon HTP family (V68–V81+):** Snapdragon **8 Elite Gen 5 / 8 Gen 5** (`SM8850`), **8 Elite** (`SM8750`), **8s Gen 4** (`SM8735`), **8 Gen 3** (`SM8650`, V75), **8s Gen 3** (`SM8635`), **8 Gen 2** (`SM8550`, V73), **8+ Gen 1** (`SM8475`, V69), **8 Gen 1** (`SM8450`, V69), **888 / 888+** (`SM8350`, V68), **7+ Gen 3** (`SM7675`), **7 Gen 3** (`SM7550`), **6 Gen 1** (`SM6450`) | **Redmi Note 13 Pro 5G** *(reference)*, POCO X6 / F5 / F6 / F7 series, Xiaomi 12 / 13 / 14 / 15 series, Samsung Galaxy S22 / S23 / S24 / S25 (Snapdragon), OnePlus 10 / 11 / 12 / 13, ROG Phone, RedMagic, Nothing Phone (2) |
+| **MediaTek Dimensity** | `litert-npu-runtime-mediatek` (LiteRT 2.3.2, NeuroPilot APU) | **Dimensity** (`MT6xxx`) SoCs with vendor NeuroPilot NPU drivers (e.g. **Dimensity 9400 / 9300 / 9200 / 9000**, **8400 / 8300 / 8200 / 8100**, **7300 / 7200 / 7050**)* | Redmi Note 13 Pro+ 5G / Note 14 Pro, POCO X6 Pro / X7 Pro, Xiaomi 13T / 14T series, Vivo X100 / X200, OPPO Find X7 / X8, OnePlus Nord 3 |
+| **Other ARM64 SoCs (No NPU Delegate)** | Automatic **LiteRT GPU** + **ONNX CPU XNNPACK** fallback | Google **Tensor** (G1–G4), Samsung **Exynos**, HiSilicon **Kirin**, older Snapdragon / Helio SoCs | Google Pixel 6 / 7 / 8 / 9, Samsung Galaxy A54 / A55 / S24 (Exynos), etc. *(all features work via GPU/CPU fallback)* |
+
+*\*On MediaTek devices where OEM firmware omits NeuroPilot runtime libraries, the app automatically falls back to LiteRT GPU and ONNX CPU without crashing.*
+
+---
+
 ## Building from Source
 
 Requires **JDK 21**, **Python 3** (for model provisioning if not already present), and the **Android SDK**.

@@ -58,6 +58,9 @@ jobs:
           path: app/src/main/assets/models
           key: ${{ runner.os }}-models-${{ hashFiles('scripts/models.manifest', 'scripts/fetch_models.py') }}-pr
 
+      - name: Provision AI models (fetch_models.py)
+        run: python3 -u scripts/fetch_models.py --exclude-group fumeto --skip-local-only
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:

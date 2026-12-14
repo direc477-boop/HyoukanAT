@@ -63,6 +63,17 @@ jobs:
           path: app/src/main/assets/models
           key: ${{ runner.os }}-models-${{ hashFiles('scripts/models.manifest', 'scripts/fetch_models.py') }}-fumeto-${{ inputs.include_fumeto }}
 
+      - name: Provision AI models (fetch_models.py)
+        run: |
+          ARGS=""
+          if [ "${{ inputs.skip_local_only }}" = "true" ]; then
+            ARGS="$ARGS --skip-local-only"
+          fi
+          if [ "${{ inputs.include_fumeto }}" != "true" ]; then
+            ARGS="$ARGS --exclude-group fumeto"
+          fi
+          python3 -u scripts/fetch_models.py $ARGS
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:

@@ -497,12 +497,18 @@ val fetchModels by tasks.registering {
         if (verifyOnly) args += "--verify-only"
         if (skipLocalOnly) args += "--skip-local-only"
         if (!includeFumeto) args += listOf("--exclude-group", "fumeto")
-        val execResult = providers.exec {
+        val execOutput = providers.exec {
             commandLine(python + args)
             workingDir(rootDir)
-        }.result.get()
-        if (execResult.exitValue != 0) {
-            throw GradleException("fetch_models.py exited with code ${execResult.exitValue}")
+            isIgnoreExitValue = true
+        }
+        val exitValue = execOutput.result.get().exitValue
+        val stdOut = execOutput.standardOutput.asText.get().trim()
+        val stdErr = execOutput.standardError.asText.get().trim()
+        if (stdOut.isNotEmpty()) logger.lifecycle(stdOut)
+        if (stdErr.isNotEmpty()) logger.error(stdErr)
+        if (exitValue != 0) {
+            throw GradleException("fetch_models.py exited with code $exitValue\n$stdErr")
         }
     }
     onlyIf { providers.gradleProperty("models.exclude").orNull?.toBoolean() != true }

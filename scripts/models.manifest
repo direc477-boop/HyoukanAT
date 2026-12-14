@@ -192,7 +192,8 @@
       "path": "ocr/ocr-48px-ctc/mit48pxctc_ocr_int8.onnx",
       "size_bytes": 44937610,
       "sha256": "1d482419af2654e1f51f31ebabea66f4278c865fb83f960b6b0140010813f353",
-      "source_url": "https://huggingface.co/banned404/mit48pxctc-ocr-onnx/resolve/main/mit48pxctc_ocr_int8.onnx"
+      "source_url": "https://huggingface.co/banned404/mit48pxctc-ocr-onnx/resolve/main/mit48pxctc_ocr_int8.onnx",
+      "local_only": true
     },
     {
       "path": "coloring/manga_colorize_litert_npu_w8a8.tflite",

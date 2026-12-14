@@ -1,0 +1,54 @@
+package eu.kanade.translation.engines.coloring
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class PageColorDetectorTest {
+
+    @Test
+    fun `pure grayscale page is not already colored`() {
+        val pixels = IntArray(64 * 64) { i ->
+            val v = (i * 7) and 0xFF
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        val res = PageColorDetector.analyzePixels(pixels, 64, 64, stride = 1)
+        assertFalse(res.isAlreadyColored)
+        assertEquals(0f, res.colorfulRatio, 1e-4f)
+    }
+
+    @Test
+    fun `sepia monochrome comic page is not misclassified as already colored`() {
+        // Simulates Week at the Library sepia/cream palette: high chroma but narrow hue (~35 deg).
+        val pixels = IntArray(64 * 64) { i ->
+            val base = 80 + (i % 120)
+            val r = (base + 32).coerceAtMost(255)
+            val g = (base + 14).coerceAtMost(255)
+            val b = (base - 18).coerceAtLeast(0)
+            (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        val res = PageColorDetector.analyzePixels(pixels, 64, 64, stride = 1)
+        assertFalse(res.isAlreadyColored, "Sepia monochrome should not be skipped as full-color: $res")
+        assertTrue(res.occupiedHueBins <= 2)
+    }
+
+    @Test
+    fun `full color comic with diverse hues is detected as already colored`() {
+        val w = 80
+        val h = 80
+        val pixels = IntArray(w * h) { idx ->
+            val y = idx / w
+            when {
+                y < 20 -> (0xFF shl 24) or (220 shl 16) or (60 shl 8) or 60 // red
+                y < 40 -> (0xFF shl 24) or (60 shl 16) or (200 shl 8) or 80 // green
+                y < 60 -> (0xFF shl 24) or (60 shl 16) or (120 shl 8) or 230 // blue
+                else -> (0xFF shl 24) or (230 shl 16) or (190 shl 8) or 50 // yellow
+            }
+        }
+        val res = PageColorDetector.analyzePixels(pixels, w, h, stride = 1)
+        assertTrue(res.isAlreadyColored, "Multi-hue full-color page must be detected: $res")
+        assertTrue(res.occupiedHueBins >= 4)
+        assertTrue(res.circularHueStdDeg >= 20f)
+    }
+}

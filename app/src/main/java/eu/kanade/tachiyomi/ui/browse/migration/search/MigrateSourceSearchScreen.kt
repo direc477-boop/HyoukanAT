@@ -1,0 +1,267 @@
+package eu.kanade.tachiyomi.ui.browse.migration.search
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FilterList
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.navigation3.runtime.result.LocalResultEventBus
+import dev.zacsweers.metrox.viewmodel.assistedMetroViewModel
+import dev.zacsweers.metrox.viewmodel.metroViewModel
+import eu.kanade.core.util.ifSourcesLoaded
+import eu.kanade.presentation.browse.BrowseSourceContent
+import eu.kanade.presentation.browse.components.BulkFavoriteDialogs
+import eu.kanade.presentation.browse.components.bulkSelectionButton
+import eu.kanade.presentation.components.AppBarActions
+import eu.kanade.presentation.components.BulkSelectionToolbar
+import eu.kanade.presentation.components.SearchToolbar
+import eu.kanade.tachiyomi.source.online.HttpSource
+import eu.kanade.tachiyomi.ui.browse.BulkFavoriteViewModel
+import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceViewModel
+import eu.kanade.tachiyomi.ui.browse.source.browse.SourceFilterDialog
+import eu.kanade.tachiyomi.ui.home.TabEvent
+import eu.kanade.tachiyomi.util.system.toast
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.launch
+import mihon.core.navigation.MangaRoute
+import mihon.core.navigation.MigrationListRoute
+import mihon.core.navigation.WebViewRoute
+import mihon.core.navigation.util.LocalBackStack
+import mihon.core.navigation.util.popUntil
+import mihon.core.navigation.util.popUntilRoot
+import mihon.feature.migration.dialog.MigrateMangaDialog
+import mihon.feature.migration.list.MatchOverrideEvent
+import mihon.presentation.core.util.collectAsLazyPagingItems
+import tachiyomi.core.common.Constants
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.i18n.MR
+import tachiyomi.i18n.sy.SYMR
+import tachiyomi.presentation.core.components.material.Scaffold
+import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.screens.LoadingScreen
+import tachiyomi.source.local.LocalSource
+
+/**
+ * Opened when click on a source in [MigrateSearchScreen] while doing manual search for migration
+ */
+@Composable
+fun MigrateSourceSearchScreen(
+    currentManga: Manga,
+    sourceId: Long,
+    query: String?,
+) {
+    if (!ifSourcesLoaded()) {
+        LoadingScreen()
+        return
+    }
+
+    val uriHandler = LocalUriHandler.current
+    val backStack = LocalBackStack.current
+    val resultEventBus = LocalResultEventBus.current
+    val scope = rememberCoroutineScope()
+
+    val screenModel = assistedMetroViewModel<BrowseSourceViewModel, BrowseSourceViewModel.Factory> {
+        create(
+            sourceId = sourceId,
+            listingQuery = query,
+            filtersJson = null,
+            savedSearch = null,
+        )
+    }
+    val state by screenModel.state.collectAsState()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // KMK -->
+    val context = LocalContext.current
+
+    val bulkFavoriteScreenModel = metroViewModel<BulkFavoriteViewModel>()
+    val bulkFavoriteState by bulkFavoriteScreenModel.state.collectAsState()
+
+    BackHandler(enabled = bulkFavoriteState.selectionMode) {
+        bulkFavoriteScreenModel.backHandler()
+    }
+
+    val mangaList = screenModel.mangaPagerFlowFlow.collectAsLazyPagingItems()
+    // KMK <--
+
+    Scaffold(
+        topBar = { scrollBehavior ->
+            // KMK -->
+            if (bulkFavoriteState.selectionMode) {
+                BulkSelectionToolbar(
+                    selectedCount = bulkFavoriteState.selection.size,
+                    isRunning = bulkFavoriteState.isRunning,
+                    onClickClearSelection = bulkFavoriteScreenModel::toggleSelectionMode,
+                    onChangeCategoryClick = bulkFavoriteScreenModel::addFavorite,
+                    onSelectAll = {
+                        mangaList.itemSnapshotList.items
+                            .map { it.value.first }
+                            .forEach { bulkFavoriteScreenModel.select(it) }
+                    },
+                    onReverseSelection = {
+                        mangaList.itemSnapshotList.items
+                            .map { it.value.first }
+                            .let { bulkFavoriteScreenModel.reverseSelection(it) }
+                    },
+                )
+            } else {
+                // KMK <--
+                SearchToolbar(
+                    searchQuery = state.toolbarQuery,
+                    onChangeSearchQuery = screenModel::setToolbarQuery,
+                    onClickCloseSearch = backStack::removeLastOrNull,
+                    onSearch = screenModel::search,
+                    scrollBehavior = scrollBehavior,
+                    // KMK -->
+                    actions = {
+                        AppBarActions(
+                            actions = persistentListOf(
+                                bulkSelectionButton(
+                                    isRunning = bulkFavoriteState.isRunning,
+                                    toggleSelectionMode = bulkFavoriteScreenModel::toggleSelectionMode,
+                                ),
+                            ),
+                        )
+                    },
+                    // KMK <--
+                )
+            }
+        },
+        floatingActionButton = {
+            AnimatedVisibility(
+                visible = state.filters.isNotEmpty(),
+                enter = scaleIn() + fadeIn(),
+                exit = scaleOut() + fadeOut(),
+            ) {
+                ExtendedFloatingActionButton(
+                    text = { Text(text = stringResource(MR.strings.action_filter)) },
+                    icon = { Icon(Icons.Outlined.FilterList, contentDescription = null) },
+                    onClick = screenModel::openFilterSheet,
+                )
+            }
+        },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+    ) { paddingValues ->
+        val openMigrateDialog: (Manga) -> Unit = {
+            val migrateListRoute = backStack
+                .filterIsInstance<MigrationListRoute>()
+                .lastOrNull()
+
+            if (migrateListRoute == null) {
+                screenModel.setDialog(BrowseSourceViewModel.Dialog.Migrate(target = it, current = currentManga))
+            } else {
+                resultEventBus.sendResult(
+                    result = MatchOverrideEvent(current = currentManga.id, target = it.id),
+                )
+                backStack.popUntil { screen -> screen is MigrationListRoute }
+            }
+        }
+        BrowseSourceContent(
+            source = screenModel.source,
+            mangaList = mangaList,
+            columns = screenModel.getColumnsPreference(LocalConfiguration.current.orientation),
+            // SY -->
+            ehentaiBrowseDisplayMode = screenModel.ehentaiBrowseDisplayMode,
+            // SY <--
+            displayMode = screenModel.displayMode,
+            snackbarHostState = snackbarHostState,
+            contentPadding = paddingValues,
+            onWebViewClick = {
+                val source = screenModel.source as? HttpSource ?: return@BrowseSourceContent
+                backStack.add(
+                    WebViewRoute(
+                        url = source.getHomeUrl(),
+                        initialTitle = source.name,
+                        sourceId = source.id,
+                    ),
+                )
+            },
+            onHelpClick = { uriHandler.openUri(Constants.URL_HELP) },
+            onLocalSourceHelpClick = { uriHandler.openUri(LocalSource.HELP_URL) },
+            onMangaClick = { manga ->
+                // KMK -->
+                if (bulkFavoriteState.selectionMode) {
+                    bulkFavoriteScreenModel.toggleSelection(manga)
+                } else {
+                    // KMK <--
+                    openMigrateDialog(manga)
+                }
+            },
+            onMangaLongClick = { backStack.add(MangaRoute(it.id, true)) },
+            // KMK -->
+            selection = bulkFavoriteState.selection,
+            // KMK <--
+        )
+    }
+
+    val onDismissRequest = { screenModel.setDialog(null) }
+    when (val dialog = state.dialog) {
+        is BrowseSourceViewModel.Dialog.Filter -> {
+            SourceFilterDialog(
+                onDismissRequest = onDismissRequest,
+                filters = state.filters,
+                onReset = screenModel::resetFilters,
+                onFilter = { screenModel.search(filters = state.filters) },
+                onUpdate = screenModel::setFilters,
+                // SY -->
+                startExpanded = screenModel.startExpanded,
+                onSave = {},
+                // KMK -->
+                savedSearches = state.savedSearches,
+                onSavedSearch = { search ->
+                    screenModel.onSavedSearch(search) {
+                        context.toast(it)
+                    }
+                },
+                onSavedSearchPressDesc = stringResource(SYMR.strings.saved_searches),
+                shouldShowSavingButton = false,
+                // KMK <--
+                onSavedSearchPress = {},
+                // SY <--
+            )
+        }
+        is BrowseSourceViewModel.Dialog.Migrate -> {
+            MigrateMangaDialog(
+                current = currentManga,
+                target = dialog.target,
+                // Initiated from the context of [currentManga] so we show [dialog.target].
+                onClickTitle = { backStack.add(MangaRoute(dialog.target.id)) },
+                onDismissRequest = onDismissRequest,
+                onComplete = {
+                    scope.launch {
+                        backStack.popUntilRoot()
+                        resultEventBus.sendResult(result = TabEvent.Browse())
+                        backStack.add(MangaRoute(dialog.target.id))
+                    }
+                },
+            )
+        }
+        else -> {}
+    }
+
+    // KMK -->
+    // Bulk-favorite actions only
+    BulkFavoriteDialogs(
+        bulkFavoriteScreenModel = bulkFavoriteScreenModel,
+        dialog = bulkFavoriteState.dialog,
+    )
+    // KMK <--
+}

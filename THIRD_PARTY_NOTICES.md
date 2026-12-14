@@ -1,0 +1,94 @@
+# Third-Party Notices
+
+This file records provenance and licensing status for:
+1. Machine-learning model weights provisioned into `app/src/main/assets/models/` via [scripts/fetch_models.py](scripts/fetch_models.py) and [scripts/models.manifest](scripts/models.manifest) (or downloaded on demand).
+2. Fonts bundled by the Android application.
+3. Third-party native/binary runtime SDKs packaged in the APK.
+
+The root application source code license is in [LICENSE](LICENSE) (Apache License 2.0). **Model weights, comic fonts, and proprietary runtime SDKs are NOT covered by Apache-2.0**; their individual upstream terms apply. SHA-256 digests identify exact bytes and do not establish redistribution permission. See [docs/MODEL_SOURCES.md](docs/MODEL_SOURCES.md) for full upstream URLs, byte sizes, and conversion recipes.
+
+---
+
+## 1. Machine-Learning Model Weights (Default Build — 26 Assets)
+
+| Asset file (`app/src/main/assets/models/...`) | SHA-256 | Provenance and license status |
+| --- | --- | --- |
+| `detection/detector-v4-s_int8.onnx` | `5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79` | Pinned `ogkalu/comic-text-and-bubble-detector` (RT-DETR). Apache-2.0 declared upstream. |
+| `detection/manga_panel_detector_int8.onnx` | `d7dcc9efbc0908f388697c9f8128374fbde5a2598bd2896ee87473ea4ff9bba7` | Derived from `leoxs22/manga-panel-detector-yolo26n`. **Treated as AGPL-3.0** under Ultralytics' trained YOLO licensing terms (HF model card labels it Apache-2.0). See caveat below. |
+| `detection/litert/panel_detector_fp16.tflite` | `0261045eeb252c65151f62c80f0c4b7db6e7447642184a279178b2d70bd99fd4` | LiteRT FP16 conversion of `leoxs22/manga-panel-detector-yolo26n` (`local_only` in manifest). **Same AGPL-3.0 treatment** as the ONNX derivative above. |
+| `segmentation/manga109_bubble_int8.onnx` | `a398f6482cbd9d8b2573763c91fbb858e3d4cd195b2c3be85c85f5802f9ddce9` | Derived from `huyvux3005/manga109-segmentation-bubble`. Model card declares Apache-2.0, but **Ultralytics AGPL-3.0 terms and Manga109 dataset terms remain unresolved**. |
+| `segmentation/litert/bubble_segmenter_fp16.tflite` | `2d922f5aabd1bec13d09f7aa6dfbdb661eea8c13e63ef8cf08d12b0e5767343f` | LiteRT FP16 conversion of `huyvux3005/manga109-segmentation-bubble` (`local_only` in manifest). **Same unresolved Ultralytics AGPL-3.0 / Manga109 status** as above. |
+| `inpainting/manga_lama_fused_fp16.tflite` | `cb37f4edc40f7df953f6f599a2dbb467fc1654d99b4fc42758be1cac0252365f` | LiteRT FP16 inpainting asset from `KimreneOuk/TachiyomiATVibe` (`inpainting-fp16-v1`). Upstream model cards vary (Apache-2.0 / MIT) without a standalone license file; **checkpoint redistribution grant unverified**. |
+| `inpainting/aot_512_regen_gap_fp16.tflite` | `da17c1cb341d994d54ca5a88a02cf59ef129e2081bff879fa3136b391b2e0087` | LiteRT FP16 AOT-GAN 512 asset from `KimreneOuk/TachiyomiATVibe` (`inpainting-fp16-v1`). Upstream card declares MIT, but original `zyddnys/manga-image-translator` code is GPL-3.0; **checkpoint redistribution grant unverified**. |
+| `ocr/encoder.onnx` | `d1fb455a07c1508cc56a4f4e15e2ed74aca9a4d78fd220ecc0ff39625d67e1b3` | Pinned `ogkalu/manga-ocr-mobile` split export (lineage: `kha-white/manga-ocr`). Apache-2.0 declared upstream. |
+| `ocr/decoder_init.onnx` | `612f97e22848620fb36fcac611467689cb4213d91f2d84f6a19042ad57d475f1` | Pinned `ogkalu/manga-ocr-mobile` split export. Apache-2.0 declared upstream. |
+| `ocr/decoder_step.onnx` | `a244b814a3a669190f9eae737960997633597cfa055fa186347e872bee834bc9` | Pinned `ogkalu/manga-ocr-mobile` split export. Apache-2.0 declared upstream. |
+| `ocr/vocab.txt` | `879d9a69df070dbdf143f64bb3daf73d367741980f18a2f6d08a12e68a598a11` | Pinned `ogkalu/manga-ocr-mobile` vocabulary. Apache-2.0 declared upstream. |
+| `ocr/ocr-48px-ctc/mit48pxctc_ocr_int8.onnx` | `1d482419af2654e1f51f31ebabea66f4278c865fb83f960b6b0140010813f353` | From `banned404/mit48pxctc-ocr-onnx` (derived from `zyddnys/manga-image-translator`, whose code is GPL-3.0). **Checkpoint redistribution grant unverified.** |
+| `ocr/ocr-48px-ctc/alphabet-all-v5.txt` | `c1295ae1962e69e35b5b225a0405d1f3432e368c9941d23bfd3acda12654da33` | Character dictionary paired with `mit48pxctc_ocr_int8.onnx` from `banned404/mit48pxctc-ocr-onnx`. |
+| `ocr/paddle-v6-small/inference.onnx` | `bdb358216a4715494a7eab1932a2e10b340231320f846c21cb5d1f9df7c2df8c` | Pinned `Kellenok/PP-OCRv6_manga` v0.2 FP16 recognition model. Apache-2.0 declared upstream. |
+| `ocr/paddle-v6-small/det/inference.onnx` | `8a76c2ccfc71ae68b2a812c00bf8ee917319cb737f7c6e035517c85074c779df` | Pinned `Kellenok/PP-OCRv6_manga` v0.2 FP16 detection model. Apache-2.0 declared upstream. |
+| `ocr/paddle-v6-small/PP-OCRv6_small_rec.txt` | `b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d` | PaddleOCR PP-OCRv6 character dictionary (`ppocrv6_dict.txt`). Apache-2.0. |
+| `ocr/paddle-v6-small/litert/manga_det_960_fp16.tflite` | `b724fe2e1a854620f1e685f0988264cbd1e4953281c55c78f58ae96d69888aff` | Optimized LiteRT FP16 PP-OCRv6 detector (`TachiyomiATVibe` `paddle-ocr-litert-v1`). Apache-2.0 declared upstream. |
+| `ocr/paddle-v6-small/litert/manga_rec_160_fp16.tflite` | `31aa784492b265c6e887c41e37bfd0e4dba542184ab3498fbc61e587d8671bda` | Optimized LiteRT FP16 PP-OCRv6 recognizer (160px bucket). Apache-2.0 declared upstream. |
+| `ocr/paddle-v6-small/litert/manga_rec_320_fp16.tflite` | `38c845de888421b3a017e510e7ae23ca36a61c5642d3906a010e6cbbe2926add` | Optimized LiteRT FP16 PP-OCRv6 recognizer (320px bucket). Apache-2.0 declared upstream. |
+| `ocr/paddle-v6-small/litert/manga_rec_480_fp16.tflite` | `6ab850de89c4dd0865e728d8cb1974cfb08a712e21fa9d53fcea41d1bc48b0bb` | Optimized LiteRT FP16 PP-OCRv6 recognizer (480px bucket). Apache-2.0 declared upstream. |
+| `ocr/paddle-v6-small/litert/manga_rec_640_fp16.tflite` | `a2667f577bf9259f89acdf73fac552e92341ea655b5f767a1dae94dedfe8bc15` | Optimized LiteRT FP16 PP-OCRv6 recognizer (640px bucket). Apache-2.0 declared upstream. |
+| `ocr/paddle-v6-small/litert/manga_rec_1600_fp16.tflite` | `8200c7f97f0d63b321a29c737337b8a564540689e13f37bf041c983a7bc07e2d` | Optimized LiteRT FP16 PP-OCRv6 recognizer (1600px bucket). Apache-2.0 declared upstream. |
+| `ocr/paddle-v6-small/litert/PP-OCRv6_small_rec.txt` | `b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d` | PaddleOCR PP-OCRv6 character dictionary copy for LiteRT bundle. Apache-2.0. |
+| `coloring/manga_colorize_int8.onnx` | `1b85c65679b0a1f151669808920d667668fb53965e0e77508b0edd04c5b3d2f6` | Converted via `scripts/converters/convert_colorizer_int8.py` from `Faridzar/manga-colorization-v2-onnx` (`manga-colorize-fp16.onnx`, lineage: `qweasdd/manga-colorization-v2`). **Checkpoint license / redistribution terms unverified.** |
+| `coloring/manga_colorize_litert_w8a8.tflite` | `421ed4c88e865df4fa713fb31ad425b238a827f490fc25dc9a64905c24b43dc1` | Locally quantized LiteRT W8A8 derivative of `Faridzar/manga-colorization-v2-onnx` (`local_only`). **Checkpoint license / redistribution terms unverified.** |
+| `coloring/manga_colorize_litert_npu_w8a8.tflite` | `449d05686c82cfed54fc7254f31b93dac26031eb9a6a197c78178da16c47f7b8` | Locally quantized LiteRT NPU W8A8 derivative (512×768) of `Faridzar/manga-colorization-v2-onnx` (`local_only`). **Checkpoint license / redistribution terms unverified.** |
+
+---
+
+## 2. Optional / On-Demand Model Weights (Excluded from Default APK — 4 Assets)
+
+Excluded by default unless compiled with `-PincludeFumeto=true`; downloaded on demand at runtime by `FumetoModelDownloader` with SHA-256 verification.
+
+| Asset file (`app/src/main/assets/models/...`) | SHA-256 | Provenance and license status |
+| --- | --- | --- |
+| `fumeto/encoder.int8.onnx` | `55f914d801a3b5259b5ce556017dc2ba8a8d692fb8d6d6005d7dbed6c1387c0e` | Pinned `fumetodev/fumetotranslate-manga-ja-translator` (INT8 encoder). Check upstream Hugging Face model card terms before redistributing. |
+| `fumeto/decoder.int8.onnx` | `f49ca242e7bf58d32a8603c834c7763653df74b9c2babc51f30112ea23034bbf` | Pinned `fumetodev/fumetotranslate-manga-ja-translator` (INT8 decoder). Check upstream model card terms before redistributing. |
+| `fumeto/enc-vocab.tsv` | `5f4df73aae37f9e330d028fc48f3a3574189d9699b043fca8859c610b3e107ed` | Extracted from `fumetodev/fumetotranslate-manga-ja-translator` `tokenizer.json` via `scripts/converters/extract_unigram_vocab.py`. |
+| `fumeto/spm-pieces.txt` | `88c9bdf70758536dea94450ae14aaa2ab79197b0813095c02d9179c02bc67c5a` | Extracted from `fumetodev/fumetotranslate-manga-ja-translator` `decoder-spm.model` via `scripts/converters/extract_spm_pieces.py`. |
+
+---
+
+## 3. Bundled Fonts
+
+### Comic / Translation Overlay Font (`app/src/main/res/font/`)
+
+| Asset file | SHA-256 | Provenance and license status |
+| --- | --- | --- |
+| `app/src/main/res/font/comic_neue_bold.ttf` | `3e7e5fccfd7e0788f317b43312151c1bd5cf058c9697a8d83eac3939050bd61e` | Comic Neue Bold (Copyright 2014 The Comic Neue Project Authors, `google/fonts/ofl/comicneue`). Licensed under **SIL Open Font License 1.1**; full license text bundled at `app/src/main/assets/licenses/comicneue-OFL.txt`. Replaces the former unverified personal-use fonts (`animeace.ttf`, `comic_book.otf`, `manga_master_bb.ttf`). |
+
+### Novel / EPUB Reader Fonts (`app/src/main/assets/novel-fonts/`)
+
+All 16 bundled novel fonts (`atkinsonhyperlegiblenext.ttf`, `bitter.ttf`, `caveat.ttf`, `crimsonpro.ttf`, `inter.ttf`, `jetbrainsmono.ttf`, `karla.ttf`, `literata.ttf`, `lora.ttf`, `opensans.ttf`, `playfairdisplay.ttf`, `rubik.ttf`, `sourcecodepro.ttf`, `sourcesans3.ttf`, `sourceserif4.ttf`, `vollkorn.ttf`) are licensed under the **SIL Open Font License 1.1**; their full license texts are bundled verbatim under `app/src/main/assets/novel-fonts/licenses/*-OFL.txt`.
+
+---
+
+## 4. Third-Party Native & Binary Runtime SDKs
+
+The following native/binary dependencies are packaged in the APK under their own terms (separate from Apache-2.0):
+
+| Dependency | Version | License / Terms | Notes |
+| --- | --- | --- | --- |
+| `com.qualcomm.qti:qnn-runtime` | `2.52.0` | **Proprietary (Qualcomm)** | Bundles `libQnnHtp*.so`, `libQnnGpu.so`, `libQnnSystem.so`, and Hexagon HTP skels. Subject to Qualcomm QNN SDK license terms. |
+| `com.google.ai.edge.litert:litert-npu-runtime-qualcomm` | `2.3.2` | **Proprietary / Non-FOSS (Google / Qualcomm)** | Qualcomm NPU delegate runtime for LiteRT. |
+| `com.google.ai.edge.litert:litert-npu-runtime-mediatek` | `2.3.2` | **Proprietary / Non-FOSS (Google / MediaTek)** | MediaTek NeuroPilot NPU delegate runtime for LiteRT. |
+| `com.google.mlkit:text-recognition*` & `translate` | `16.0.1` / `17.0.3` | **Proprietary (Google ML Kit Terms of Service)** | On-device OCR and translation libraries. |
+| `com.google.ai.edge.litert:litert` & `litert-gpu` | `2.3.2` | Apache-2.0 | Core LiteRT CPU/GPU runtimes. |
+| `com.microsoft.onnxruntime:onnxruntime-android-qnn` | `1.28.0` | MIT | ONNX Runtime mobile library with QNN EP bindings. |
+| `org.opencv:opencv` | `4.9.0` | Apache-2.0 | Computer vision / classical inpainting primitives. |
+| `ca.mpreg:imagedecoder` | `18` | LGPL-2.1 (libvips / native decoders) | Dynamically linked native library (`libimagedecoder.so`) for AVIF/JXL/HEIF/WebP decoding. |
+| `net.zetetic:sqlcipher-android` (`sylibs.sqlcipher`) | pinned in `gradle/` | BSD-style | Encrypted SQLite support. |
+
+---
+
+## 5. Key Compliance Caveats
+
+1. **Panel Detector (AGPL-3.0):** `manga_panel_detector_int8.onnx` and `panel_detector_fp16.tflite` are derived from `leoxs22/manga-panel-detector-yolo26n`. Although the Hugging Face card labels the checkpoint Apache-2.0, Ultralytics' published licensing terms treat trained YOLO models as **AGPL-3.0** by default. This repository records that AGPL-3.0 determination; redistributing these weights in a public APK requires AGPL-3.0 compliance or replacing/excluding them.
+2. **Bubble Segmenter (Ultralytics + Manga109):** `manga109_bubble_int8.onnx` and `bubble_segmenter_fp16.tflite` have unresolved Ultralytics YOLO licensing status and Manga109 dataset terms (historically academic/non-commercial).
+3. **Inpainting, Colorization, and MIT-48px Checkpoints:** Upstream model cards lack standalone redistribution license files for the trained weights. Do not assume Apache-2.0 redistribution rights for public APK releases without upstream verification.

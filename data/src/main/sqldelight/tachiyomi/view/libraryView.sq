@@ -1,0 +1,335 @@
+-- NOTE: must update MERGED_SOURCE_ID (6969) here
+CREATE VIEW libraryView AS
+SELECT
+    M.*,
+    coalesce(C.total, 0) AS totalCount,
+    -- KMK --> The same four counts a second time, on the basis the merge is actually showing when
+    -- the reader turns it off. Which pair the library badge and every other consumer uses is chosen
+    -- by the queries below, with the smart merge switch as a parameter: a view cannot take one, and
+    -- with the merge off every upload is a chapter again, so counting numbers alone reported half
+    -- of what the details list showed.
+    coalesce(C.totalUploads, 0) AS totalUploads,
+    coalesce(C.readCount, 0) AS readCount,
+    coalesce(C.readUploads, 0) AS readUploads,
+    coalesce(C.latestUpload, 0) AS latestUpload,
+    coalesce(C.fetchedAt, 0) AS chapterFetchedAt,
+    coalesce(C.lastRead, 0) AS lastRead,
+    coalesce(C.bookmarkCount, 0) AS bookmarkCount,
+    coalesce(C.bookmarkUploads, 0) AS bookmarkUploads,
+    -- KMK -->
+    coalesce(C.bookmarkReadCount, 0) AS bookmarkedReadCount,
+    coalesce(C.bookmarkReadUploads, 0) AS bookmarkedReadUploads,
+    -- KMK <--
+    coalesce(MC.categories, '0') AS categories
+FROM manga M
+LEFT JOIN (
+    SELECT
+        chapter.manga_id,
+        -- KMK --> Count chapter NUMBERS, not rows. Two scanlators uploading the same chapter are
+        -- one chapter to the reader, so a plain row count reported a series with three groups as
+        -- three times as long and inflated the unread badge (LibraryManga.unreadCount is derived
+        -- from these). Recognised numbers are counted once each; chapters with no usable number
+        -- (extras, oneshots) have nothing to deduplicate against and are still counted per row.
+        -- The same four aggregates are all distinct-based so the set arithmetic in unreadCount
+        -- (total - bookmark - (read - bookmarkRead)) stays non-negative: a number is counted as
+        -- read or bookmarked if any of its uploads is, which keeps each set a subset of total.
+        CAST(
+            count(DISTINCT CASE WHEN chapter.remote_chapter_number > 0
+                THEN CAST(round(chapter.remote_chapter_number * 100) AS INTEGER) END)
+            + sum(CASE WHEN chapter.remote_chapter_number <= 0 THEN 1 ELSE 0 END) AS INTEGER
+        ) AS total,
+        CAST(
+            count(DISTINCT CASE WHEN chapter.remote_chapter_number > 0 AND chapter.user_read = 1
+                THEN CAST(round(chapter.remote_chapter_number * 100) AS INTEGER) END)
+            + sum(CASE WHEN chapter.remote_chapter_number <= 0 AND chapter.user_read = 1 THEN 1 ELSE 0 END) AS INTEGER
+        ) AS readCount,
+        -- KMK --> Row basis, for the merge being off. Counted over the same filtered rows, so it
+        -- agrees with the number basis on a series only one scanlator carries: there both fall out
+        -- as one count per chapter, which is why nothing changes for the common case.
+        CAST(count(*) AS INTEGER) AS totalUploads,
+        CAST(sum(CASE WHEN chapter.user_read = 1 THEN 1 ELSE 0 END) AS INTEGER) AS readUploads,
+        -- Known limit: a number counts as read when any of its uploads is, which is what the merge
+        -- picks - it ranks a read upload above a better-ranked scanlator - with one exception. A
+        -- scanlator range rule outranks read state, so a rule pinning scanlator X over a number
+        -- whose read upload came from another scanlator reports that number as read while the list
+        -- shows X's unread one. Closing it here would mean parsing scanlator_range_rules per
+        -- chapter row; the rules are an explicit per-series override and the gap needs both one and
+        -- the other, so it is left visible rather than papered over.
+        -- KMK <--
+        coalesce(max(chapter.remote_date_upload), 0) AS latestUpload,
+        coalesce(max(history.read_at), 0) AS lastRead,
+        coalesce(max(chapter.state_date_fetch), 0) AS fetchedAt,
+        CAST(
+            count(DISTINCT CASE WHEN chapter.remote_chapter_number > 0 AND chapter.user_bookmark = 1
+                THEN CAST(round(chapter.remote_chapter_number * 100) AS INTEGER) END)
+            + sum(CASE WHEN chapter.remote_chapter_number <= 0 AND chapter.user_bookmark = 1 THEN 1 ELSE 0 END) AS INTEGER
+        ) AS bookmarkCount,
+        CAST(sum(CASE WHEN chapter.user_bookmark = 1 THEN 1 ELSE 0 END) AS INTEGER) AS bookmarkUploads,
+        CAST(
+            count(DISTINCT CASE WHEN chapter.remote_chapter_number > 0
+                    AND chapter.user_bookmark = 1 AND chapter.user_read = 1
+                THEN CAST(round(chapter.remote_chapter_number * 100) AS INTEGER) END)
+            + sum(CASE WHEN chapter.remote_chapter_number <= 0
+                AND chapter.user_bookmark = 1 AND chapter.user_read = 1 THEN 1 ELSE 0 END) AS INTEGER
+        ) AS bookmarkReadCount,
+        CAST(
+            sum(CASE WHEN chapter.user_bookmark = 1 AND chapter.user_read = 1 THEN 1 ELSE 0 END) AS INTEGER
+        ) AS bookmarkReadUploads,
+        -- KMK <--
+        excluded_scanlator.scanlator AS ex_scanlator
+    FROM chapter
+    LEFT JOIN excluded_scanlator
+    ON chapter.manga_id = excluded_scanlator.manga_id
+    AND chapter.remote_scanlator = excluded_scanlator.scanlator
+    LEFT JOIN history
+    ON chapter.id = history.chapter_id
+    -- KMK --> blacklisted chapters are hidden on the details screen, so they must not be
+    -- counted here either. Key format matches scanlatorBlacklistKey(): rounded number@scanlator.
+    LEFT JOIN manga BM
+    ON BM.id = chapter.manga_id
+    -- KMK <--
+    WHERE ex_scanlator IS NULL
+    -- KMK -->
+    AND (
+        BM.blacklisted_chapters = ''
+        OR (
+            -- Both encodings are matched. The column holds a JSON array now (BlacklistColumnAdapter,
+            -- issue #68) while rows written before that adapter hold the ', '-joined text, and a
+            -- predicate that understood only one of them dropped the filter for the other: the badge
+            -- and the History tab counted a blacklisted chapter again while the details list hid it.
+            --
+            -- Broad key: every upload of that number from that scanlator.
+            instr(
+                BM.blacklisted_chapters,
+                '"' || CAST(round(chapter.remote_chapter_number * 100) / 100.0 AS TEXT)
+                    || '@' || trim(coalesce(chapter.remote_scanlator, '')) || '"'
+            ) = 0
+            AND instr(
+                ', ' || BM.blacklisted_chapters || ', ',
+                ', ' || CAST(round(chapter.remote_chapter_number * 100) / 100.0 AS TEXT)
+                    || '@' || trim(coalesce(chapter.remote_scanlator, '')) || ', '
+            ) = 0
+            -- Narrowed key: the one upload, for when a scanlator published the same number twice
+            -- and blacklisting the pair would take both. Matching the broad key only left these
+            -- chapters in the count, so a read upload the reader had blacklisted still subtracted
+            -- its number from the badge while its unread twin was the one on screen.
+            AND instr(
+                BM.blacklisted_chapters,
+                '"' || CAST(round(chapter.remote_chapter_number * 100) / 100.0 AS TEXT)
+                    || '@' || trim(coalesce(chapter.remote_scanlator, '')) || '#'
+                    || substr(trim(chapter.remote_url), 1, 256) || '"'
+            ) = 0
+            AND instr(
+                ', ' || BM.blacklisted_chapters || ', ',
+                ', ' || CAST(round(chapter.remote_chapter_number * 100) / 100.0 AS TEXT)
+                    || '@' || trim(coalesce(chapter.remote_scanlator, '')) || '#'
+                    || substr(trim(chapter.remote_url), 1, 256) || ', '
+            ) = 0
+        )
+    )
+    -- KMK <--
+    GROUP BY chapter.manga_id
+) AS C
+ON M.id = C.manga_id
+LEFT JOIN (
+    SELECT manga_id, group_concat(category_id) AS categories
+    FROM manga_category
+    GROUP BY manga_id
+) AS MC
+ON MC.manga_id = M.id
+WHERE M.source_id <> 6969
+UNION
+SELECT
+    M.*,
+    coalesce(C.total, 0) AS totalCount,
+    -- KMK --> Row basis again, for the merge being off.
+    coalesce(C.totalUploads, 0) AS totalUploads,
+    coalesce(C.readCount, 0) AS readCount,
+    coalesce(C.readUploads, 0) AS readUploads,
+    coalesce(C.latestUpload, 0) AS latestUpload,
+    coalesce(C.fetchedAt, 0) AS chapterFetchedAt,
+    coalesce(C.lastRead, 0) AS lastRead,
+    coalesce(C.bookmarkCount, 0) AS bookmarkCount,
+    coalesce(C.bookmarkUploads, 0) AS bookmarkUploads,
+    -- KMK -->
+    coalesce(C.bookmarkReadCount, 0) AS bookmarkedReadCount,
+    coalesce(C.bookmarkReadUploads, 0) AS bookmarkedReadUploads,
+    -- KMK <--
+    coalesce(MC.categories, '0') AS categories
+FROM manga M
+LEFT JOIN (
+    SELECT merged.manga_id,merged.merge_id
+    FROM merged
+    GROUP BY merged.merge_id
+) AS ME
+ON ME.merge_id = M.id
+LEFT JOIN(
+    SELECT
+        ME.merge_id,
+        -- KMK --> Same distinct-chapter-number counting as the non-merged branch above, and it
+        -- matters more here: chapters arrive from every manga in the merge, so the same number is
+        -- routinely present several times over.
+        CAST(
+            count(DISTINCT CASE WHEN chapter.remote_chapter_number > 0
+                THEN CAST(round(chapter.remote_chapter_number * 100) AS INTEGER) END)
+            + sum(CASE WHEN chapter.remote_chapter_number <= 0 THEN 1 ELSE 0 END) AS INTEGER
+        ) AS total,
+        CAST(
+            count(DISTINCT CASE WHEN chapter.remote_chapter_number > 0 AND chapter.user_read = 1
+                THEN CAST(round(chapter.remote_chapter_number * 100) AS INTEGER) END)
+            + sum(CASE WHEN chapter.remote_chapter_number <= 0 AND chapter.user_read = 1 THEN 1 ELSE 0 END) AS INTEGER
+        ) AS readCount,
+        -- KMK --> Row basis, for the merge being off.
+        CAST(count(*) AS INTEGER) AS totalUploads,
+        CAST(sum(CASE WHEN chapter.user_read = 1 THEN 1 ELSE 0 END) AS INTEGER) AS readUploads,
+        -- KMK <--
+        coalesce(max(chapter.remote_date_upload), 0) AS latestUpload,
+        coalesce(max(history.read_at), 0) AS lastRead,
+        coalesce(max(chapter.state_date_fetch), 0) AS fetchedAt,
+        CAST(
+            count(DISTINCT CASE WHEN chapter.remote_chapter_number > 0 AND chapter.user_bookmark = 1
+                THEN CAST(round(chapter.remote_chapter_number * 100) AS INTEGER) END)
+            + sum(CASE WHEN chapter.remote_chapter_number <= 0 AND chapter.user_bookmark = 1 THEN 1 ELSE 0 END) AS INTEGER
+        ) AS bookmarkCount,
+        CAST(sum(CASE WHEN chapter.user_bookmark = 1 THEN 1 ELSE 0 END) AS INTEGER) AS bookmarkUploads,
+        CAST(
+            count(DISTINCT CASE WHEN chapter.remote_chapter_number > 0
+                    AND chapter.user_bookmark = 1 AND chapter.user_read = 1
+                THEN CAST(round(chapter.remote_chapter_number * 100) AS INTEGER) END)
+            + sum(CASE WHEN chapter.remote_chapter_number <= 0
+                AND chapter.user_bookmark = 1 AND chapter.user_read = 1 THEN 1 ELSE 0 END) AS INTEGER
+        ) AS bookmarkReadCount,
+        CAST(
+            sum(CASE WHEN chapter.user_bookmark = 1 AND chapter.user_read = 1 THEN 1 ELSE 0 END) AS INTEGER
+        ) AS bookmarkReadUploads,
+        -- KMK <-- Read state carries the same one known limit as the branch above.
+        excluded_scanlator.scanlator AS ex_scanlator
+    FROM chapter
+    LEFT JOIN excluded_scanlator
+    ON chapter.manga_id = excluded_scanlator.manga_id
+    AND chapter.remote_scanlator = excluded_scanlator.scanlator
+    LEFT JOIN history
+    ON chapter.id = history.chapter_id
+    LEFT JOIN merged ME
+    ON ME.manga_id = chapter.manga_id
+    -- KMK --> merged entries keep the blacklist on the parent, which is ME.merge_id
+    LEFT JOIN manga BM
+    ON BM.id = ME.merge_id
+    -- KMK <--
+    WHERE ex_scanlator IS NULL
+    -- KMK -->
+    AND (
+        BM.blacklisted_chapters = ''
+        OR (
+            -- Both encodings, as in the non-merged arm above: JSON array from BlacklistColumnAdapter,
+            -- ', '-joined text from rows written before it (issue #68).
+            --
+            -- Broad key: every upload of that number from that scanlator.
+            instr(
+                BM.blacklisted_chapters,
+                '"' || CAST(round(chapter.remote_chapter_number * 100) / 100.0 AS TEXT)
+                    || '@' || trim(coalesce(chapter.remote_scanlator, '')) || '"'
+            ) = 0
+            AND instr(
+                ', ' || BM.blacklisted_chapters || ', ',
+                ', ' || CAST(round(chapter.remote_chapter_number * 100) / 100.0 AS TEXT)
+                    || '@' || trim(coalesce(chapter.remote_scanlator, '')) || ', '
+            ) = 0
+            -- Narrowed key: the single upload a scanlator published twice.
+            AND instr(
+                BM.blacklisted_chapters,
+                '"' || CAST(round(chapter.remote_chapter_number * 100) / 100.0 AS TEXT)
+                    || '@' || trim(coalesce(chapter.remote_scanlator, '')) || '#'
+                    || substr(trim(chapter.remote_url), 1, 256) || '"'
+            ) = 0
+            AND instr(
+                ', ' || BM.blacklisted_chapters || ', ',
+                ', ' || CAST(round(chapter.remote_chapter_number * 100) / 100.0 AS TEXT)
+                    || '@' || trim(coalesce(chapter.remote_scanlator, '')) || '#'
+                    || substr(trim(chapter.remote_url), 1, 256) || ', '
+            ) = 0
+        )
+    )
+    -- KMK <--
+    GROUP BY ME.merge_id
+) AS C
+ON M.id = C.merge_id  -- ON ME.merge_id = C.merge_id
+LEFT JOIN (
+    SELECT manga_id, group_concat(category_id) AS categories
+    FROM manga_category
+    GROUP BY manga_id
+) AS MC
+ON MC.manga_id = M.id
+WHERE M.source_id = 6969;
+
+library:
+SELECT
+    id, source_id, remote_url, remote_title, remote_author, remote_artist, remote_description,
+    remote_genre, remote_status, remote_cover, remote_update_strategy, remote_memo,
+    user_favorite_at, user_notes, user_reader_flags, user_chapter_flags,
+    state_chapter_last_update, state_chapter_next_update, state_chapter_fetch_interval,
+    state_cover_last_modified, state_initialized,
+    last_modified_at, favorite_modified_at, version, is_syncing,
+    scanlator_priority, blacklisted_chapters, reread_count, rereading, reread_started_at,
+    scanlator_range_rules, is_light_novel,
+    -- KMK --> One basis or the other, never a mixture: the counts feed unreadCount's set
+    -- arithmetic, which only holds while all four share it. :smartScanlatorMerge is the same
+    -- preference the details list, the reader and the library's continue button read, passed in
+    -- because a view cannot take a parameter.
+    CASE WHEN :smartScanlatorMerge = 1 THEN totalCount ELSE totalUploads END AS totalCount,
+    CASE WHEN :smartScanlatorMerge = 1 THEN readCount ELSE readUploads END AS readCount,
+    latestUpload,
+    chapterFetchedAt,
+    lastRead,
+    CASE WHEN :smartScanlatorMerge = 1 THEN bookmarkCount ELSE bookmarkUploads END AS bookmarkCount,
+    CASE WHEN :smartScanlatorMerge = 1 THEN bookmarkedReadCount ELSE bookmarkedReadUploads END AS bookmarkedReadCount,
+    categories
+FROM libraryView
+WHERE libraryView.user_favorite_at IS NOT NULL;
+
+-- KMK --> fast-path count for boot badge / empty-check without materializing 1000+ LibraryManga rows
+libraryCount:
+SELECT count(*) FROM libraryView WHERE libraryView.user_favorite_at IS NOT NULL;
+
+-- KMK --> paginated variant for large libraries (cursor = last id)
+libraryPaginated:
+SELECT
+    id, source_id, remote_url, remote_title, remote_author, remote_artist, remote_description,
+    remote_genre, remote_status, remote_cover, remote_update_strategy, remote_memo,
+    user_favorite_at, user_notes, user_reader_flags, user_chapter_flags,
+    state_chapter_last_update, state_chapter_next_update, state_chapter_fetch_interval,
+    state_cover_last_modified, state_initialized,
+    last_modified_at, favorite_modified_at, version, is_syncing,
+    scanlator_priority, blacklisted_chapters, reread_count, rereading, reread_started_at,
+    scanlator_range_rules, is_light_novel,
+    CASE WHEN :smartScanlatorMerge = 1 THEN totalCount ELSE totalUploads END AS totalCount,
+    CASE WHEN :smartScanlatorMerge = 1 THEN readCount ELSE readUploads END AS readCount,
+    latestUpload,
+    chapterFetchedAt,
+    lastRead,
+    CASE WHEN :smartScanlatorMerge = 1 THEN bookmarkCount ELSE bookmarkUploads END AS bookmarkCount,
+    CASE WHEN :smartScanlatorMerge = 1 THEN bookmarkedReadCount ELSE bookmarkedReadUploads END AS bookmarkedReadCount,
+    categories
+FROM libraryView
+WHERE libraryView.user_favorite_at IS NOT NULL AND libraryView.id > :afterId ORDER BY libraryView.id LIMIT :limit;
+
+readMangaNonLibrary:
+SELECT
+    id, source_id, remote_url, remote_title, remote_author, remote_artist, remote_description,
+    remote_genre, remote_status, remote_cover, remote_update_strategy, remote_memo,
+    user_favorite_at, user_notes, user_reader_flags, user_chapter_flags,
+    state_chapter_last_update, state_chapter_next_update, state_chapter_fetch_interval,
+    state_cover_last_modified, state_initialized,
+    last_modified_at, favorite_modified_at, version, is_syncing,
+    scanlator_priority, blacklisted_chapters, reread_count, rereading, reread_started_at,
+    scanlator_range_rules, is_light_novel,
+    CASE WHEN :smartScanlatorMerge = 1 THEN totalCount ELSE totalUploads END AS totalCount,
+    CASE WHEN :smartScanlatorMerge = 1 THEN readCount ELSE readUploads END AS readCount,
+    latestUpload,
+    chapterFetchedAt,
+    lastRead,
+    CASE WHEN :smartScanlatorMerge = 1 THEN bookmarkCount ELSE bookmarkUploads END AS bookmarkCount,
+    CASE WHEN :smartScanlatorMerge = 1 THEN bookmarkedReadCount ELSE bookmarkedReadUploads END AS bookmarkedReadCount,
+    categories
+FROM libraryView
+WHERE libraryView.user_favorite_at IS NULL AND libraryView.readCount != 0;

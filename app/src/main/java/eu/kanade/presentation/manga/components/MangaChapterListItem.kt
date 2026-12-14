@@ -1,0 +1,378 @@
+package eu.kanade.presentation.manga.components
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Circle
+import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.BookmarkRemove
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Done
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.FileDownloadOff
+import androidx.compose.material.icons.outlined.RemoveDone
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProgressIndicatorDefaults
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Text
+import androidx.compose.material3.contentColorFor
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import eu.kanade.tachiyomi.data.download.model.Download
+import eu.kanade.translation.model.Translation
+import eu.kanade.translation.model.TranslationProgressSnapshot
+import eu.kanade.translation.model.TranslationRequestState
+import me.saket.swipe.SwipeableActionsBox
+import tachiyomi.domain.chapter.model.BookmarkColor
+import tachiyomi.domain.library.service.LibraryPreferences
+import tachiyomi.i18n.MR
+import tachiyomi.i18n.kmk.KMR
+import tachiyomi.presentation.core.components.material.DISABLED_ALPHA
+import tachiyomi.presentation.core.components.material.IconButtonTokens
+import tachiyomi.presentation.core.components.material.SECONDARY_ALPHA
+import tachiyomi.presentation.core.i18n.stringResource
+import tachiyomi.presentation.core.util.selectedBackground
+
+@Composable
+fun MangaChapterListItem(
+    title: String,
+    date: String?,
+    readProgress: String?,
+    scanlator: String?,
+    // SY -->
+    sourceName: String?,
+    // SY <--
+    read: Boolean,
+    bookmark: Boolean,
+    // KMK -->
+    bookmarkColor: BookmarkColor = BookmarkColor.NONE,
+    // KMK <--
+    selected: Boolean,
+    downloadIndicatorEnabled: Boolean,
+    downloadStateProvider: () -> Download.State,
+    downloadProgressProvider: () -> Int,
+    // TachiyomiAT
+    translationStateProvider: () -> Translation.State = { Translation.State.NOT_TRANSLATED },
+    translationProgressProvider: () -> TranslationProgressSnapshot? = { null },
+    translationRequestProvider: () -> TranslationRequestState? = { null },
+    chapterSwipeStartAction: LibraryPreferences.ChapterSwipeAction,
+    chapterSwipeEndAction: LibraryPreferences.ChapterSwipeAction,
+    onLongClick: () -> Unit,
+    onClick: () -> Unit,
+    onDownloadClick: ((ChapterDownloadAction) -> Unit)?,
+    // TachiyomiAT
+    onTranslationClick: ((ChapterTranslationAction) -> Unit)? = null,
+    onChapterSwipe: (LibraryPreferences.ChapterSwipeAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // KMK -->
+    val swipeBackground = MaterialTheme.colorScheme.primaryContainer
+    val swipeStart = remember(chapterSwipeStartAction, read, bookmark, downloadStateProvider()) {
+        // KMK <--
+        getSwipeAction(
+            action = chapterSwipeStartAction,
+            read = read,
+            bookmark = bookmark,
+            downloadState = downloadStateProvider(),
+            background = swipeBackground,
+            onSwipe = { onChapterSwipe(chapterSwipeStartAction) },
+        )
+    }
+    // KMK -->
+    val swipeEnd = remember(chapterSwipeEndAction, read, bookmark, downloadStateProvider()) {
+        // KMK <--
+        getSwipeAction(
+            action = chapterSwipeEndAction,
+            read = read,
+            bookmark = bookmark,
+            downloadState = downloadStateProvider(),
+            background = swipeBackground,
+            onSwipe = { onChapterSwipe(chapterSwipeEndAction) },
+        )
+    }
+
+    SwipeableActionsBox(
+        modifier = modifier.clipToBounds(),
+        startActions = listOfNotNull(swipeStart),
+        endActions = listOfNotNull(swipeEnd),
+        swipeThreshold = swipeActionThreshold,
+        backgroundUntilSwipeThreshold = MaterialTheme.colorScheme.surfaceContainerLowest,
+    ) {
+        Row(
+            modifier = Modifier
+                .selectedBackground(selected)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                )
+                .padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    var textHeight by remember { mutableIntStateOf(0) }
+                    if (!read) {
+                        Icon(
+                            imageVector = Icons.Filled.Circle,
+                            contentDescription = stringResource(MR.strings.unread),
+                            modifier = Modifier
+                                .height(8.dp)
+                                .padding(end = 4.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (bookmark) {
+                        Icon(
+                            imageVector = Icons.Filled.Bookmark,
+                            contentDescription = stringResource(MR.strings.action_filter_bookmarked),
+                            modifier = Modifier
+                                .sizeIn(maxHeight = with(LocalDensity.current) { textHeight.toDp() - 2.dp }),
+                            // KMK --> a colour is only a reason tag; uncoloured keeps the
+                            // existing primary tint so nothing changes for existing bookmarks
+                            tint = bookmarkColor.composeColor() ?: MaterialTheme.colorScheme.primary,
+                            // KMK <--
+                        )
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        // KMK --> Two lines, not one. A book's own `dc:title` replaces the file name
+                        // as the chapter name (see EpubReaderExtensions.fillMetadata), and a title
+                        // like "Harry Potter and the Prisoner of Azkaban" does not survive a single
+                        // line in a split pane — the row showed a fragment with no way to tell which
+                        // volume it was. Two lines shows enough of it to identify the book.
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        // One line's height, however many lines it took: the bookmark icon sizes itself
+                        // to the text, and a two-line title would otherwise give it a two-line icon.
+                        onTextLayout = {
+                            textHeight = it.size.height / it.lineCount.coerceAtLeast(1)
+                        },
+                        color = LocalContentColor.current.copy(alpha = if (read) DISABLED_ALPHA else 1f),
+                    )
+                    // KMK <--
+                }
+
+                Row {
+                    val subtitleStyle = MaterialTheme.typography.bodySmall
+                        .merge(
+                            color = LocalContentColor.current
+                                .copy(alpha = if (read) DISABLED_ALPHA else SECONDARY_ALPHA),
+                        )
+                    ProvideTextStyle(value = subtitleStyle) {
+                        if (date != null) {
+                            Text(
+                                text = date,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (readProgress != null ||
+                                scanlator != null/* SY --> */ ||
+                                sourceName != null/* SY <-- */
+                            ) {
+                                DotSeparatorText()
+                            }
+                        }
+                        if (readProgress != null) {
+                            Text(
+                                text = readProgress,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = LocalContentColor.current.copy(alpha = DISABLED_ALPHA),
+                            )
+                            if (scanlator != null/* SY --> */ || sourceName != null/* SY <-- */) DotSeparatorText()
+                        }
+                        // SY -->
+                        if (sourceName != null) {
+                            Text(
+                                text = sourceName,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (scanlator != null) DotSeparatorText()
+                        }
+                        // SY <--
+                        if (scanlator != null) {
+                            Text(
+                                text = scanlator,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // TachiyomiAT: passive status + overflow menu (download, translate, colorize, progress, delete)
+            ChapterRowStatus(
+                translationStateProvider = translationStateProvider,
+                translationRequestProvider = translationRequestProvider,
+                translationProgressProvider = translationProgressProvider,
+                downloadStateProvider = downloadStateProvider,
+                downloadProgressProvider = downloadProgressProvider,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+            ChapterRowOverflowMenu(
+                enabled = downloadIndicatorEnabled,
+                translationStateProvider = translationStateProvider,
+                translationRequestProvider = translationRequestProvider,
+                downloadedProvider = { downloadStateProvider() == Download.State.DOWNLOADED },
+                downloadStateProvider = downloadStateProvider,
+                onTranslationAction = onTranslationClick,
+                onDownloadAction = onDownloadClick,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+        }
+    }
+}
+
+internal fun getSwipeAction(
+    action: LibraryPreferences.ChapterSwipeAction,
+    read: Boolean,
+    bookmark: Boolean,
+    downloadState: Download.State,
+    background: Color,
+    onSwipe: () -> Unit,
+): me.saket.swipe.SwipeAction? {
+    return when (action) {
+        LibraryPreferences.ChapterSwipeAction.ToggleRead -> swipeAction(
+            icon = if (!read) Icons.Outlined.Done else Icons.Outlined.RemoveDone,
+            background = background,
+            isUndo = read,
+            onSwipe = onSwipe,
+        )
+        LibraryPreferences.ChapterSwipeAction.ToggleBookmark -> swipeAction(
+            icon = if (!bookmark) Icons.Outlined.BookmarkAdd else Icons.Outlined.BookmarkRemove,
+            background = background,
+            isUndo = bookmark,
+            onSwipe = onSwipe,
+        )
+        LibraryPreferences.ChapterSwipeAction.Download -> swipeAction(
+            icon = when (downloadState) {
+                Download.State.NOT_DOWNLOADED, Download.State.ERROR -> Icons.Outlined.Download
+                Download.State.QUEUE, Download.State.DOWNLOADING -> Icons.Outlined.FileDownloadOff
+                Download.State.DOWNLOADED -> Icons.Outlined.Delete
+            },
+            background = background,
+            onSwipe = onSwipe,
+        )
+        LibraryPreferences.ChapterSwipeAction.Disabled -> null
+    }
+}
+
+internal fun swipeAction(
+    onSwipe: () -> Unit,
+    icon: ImageVector,
+    background: Color,
+    isUndo: Boolean = false,
+): me.saket.swipe.SwipeAction {
+    return me.saket.swipe.SwipeAction(
+        icon = {
+            Icon(
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .size(IndicatorSize),
+                imageVector = icon,
+                tint = contentColorFor(background),
+                contentDescription = null,
+            )
+        },
+        background = background,
+        onSwipe = onSwipe,
+        isUndo = isUndo,
+    )
+}
+
+internal val swipeActionThreshold = 56.dp
+
+/**
+ * Circular MTL progress icon, visually mirroring [ChapterDownloadIndicator]: a ring that fills
+ * with progress and a translate glyph in the middle. Shows an error badge on failure.
+ */
+@Composable
+private fun TranslationProgressIndicator(
+    isTranslating: Boolean,
+    progress: Int,
+    isError: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val accent = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    Box(
+        modifier = modifier.size(IconButtonTokens.StateLayerSize),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            isError -> {
+                Icon(
+                    imageVector = Icons.Outlined.ErrorOutline,
+                    contentDescription = stringResource(MR.strings.chapter_error),
+                    modifier = Modifier.size(IndicatorSize),
+                    tint = accent,
+                )
+            }
+            isTranslating || progress in 1 until 100 -> {
+                val animatedProgress by animateFloatAsState(
+                    targetValue = (progress.coerceIn(0, 100)) / 100f,
+                    animationSpec = ProgressIndicatorDefaults.ProgressAnimationSpec,
+                    label = "translationProgress",
+                )
+                CircularProgressIndicator(
+                    progress = { animatedProgress },
+                    modifier = Modifier
+                        .size(IndicatorSize)
+                        .padding(2.dp),
+                    color = accent,
+                    strokeWidth = 2.dp,
+                    trackColor = Color.Transparent,
+                    strokeCap = StrokeCap.Butt,
+                    gapSize = 0.dp,
+                )
+                Icon(
+                    imageVector = Icons.Outlined.Translate,
+                    contentDescription = null,
+                    modifier = Modifier.size(IndicatorSize - 8.dp),
+                    tint = accent,
+                )
+            }
+            else -> {
+                Icon(
+                    imageVector = Icons.Outlined.Translate,
+                    contentDescription = stringResource(KMR.strings.pref_translate_manga),
+                    modifier = Modifier.size(IndicatorSize),
+                    tint = accent,
+                )
+            }
+        }
+    }
+}

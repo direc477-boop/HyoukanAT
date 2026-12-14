@@ -1,0 +1,72 @@
+package eu.kanade.tachiyomi.ui.browse.extension
+
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.navigation3.runtime.NavKey
+import dev.zacsweers.metrox.viewmodel.metroViewModel
+import eu.kanade.presentation.components.AppBarActions
+import eu.kanade.presentation.components.AppBarTitle
+import eu.kanade.presentation.components.SearchToolbar
+import eu.kanade.tachiyomi.ui.main.MainActivity
+import kotlinx.serialization.Serializable
+import mihon.core.navigation.util.LocalBackStack
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.material.Scaffold
+import tachiyomi.presentation.core.i18n.stringResource
+
+/**
+ * An alternative ExtensionsScreen used when want to open [extensionsTab] directly
+ */
+@Serializable
+data class ExtensionsRoute(
+    val searchSource: String? = null,
+) : NavKey
+
+@Composable
+fun ExtensionsScreen(searchSource: String?) {
+    val context = LocalContext.current
+    val backStack = LocalBackStack.current
+
+    val extensionsScreenModel = metroViewModel<ExtensionsViewModel>()
+    val extensionsState by extensionsScreenModel.state.collectAsState()
+    val extensionsTab = extensionsTab(extensionsScreenModel)
+
+    val searchQuery = extensionsState.searchQuery
+    val onChangeSearchQuery = extensionsScreenModel::search
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    Scaffold(
+        topBar = {
+            val searchEnabled = extensionsTab.searchEnabled
+            SearchToolbar(
+                navigateUp = { backStack.removeLastOrNull() },
+                titleContent = { AppBarTitle(stringResource(MR.strings.label_extensions)) },
+                searchEnabled = searchEnabled,
+                searchQuery = if (searchEnabled) searchQuery else null,
+                onChangeSearchQuery = onChangeSearchQuery,
+                actions = { AppBarActions(extensionsTab.actions) },
+            )
+        },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+    ) { paddingValues ->
+        extensionsTab.content(paddingValues, snackbarHostState)
+    }
+
+    LaunchedEffect(Unit) {
+        (context as? MainActivity)?.ready = true
+
+            /*
+             * This will redo the searching for [searchSource] every times the screen is launched, for example when
+             * back from the [ExtensionFilterScreen] or from the [ExtensionStoresScreen].
+             * Not really desired but let's accept it.
+             */
+        if (!searchSource.isNullOrBlank()) onChangeSearchQuery(searchSource)
+    }
+}

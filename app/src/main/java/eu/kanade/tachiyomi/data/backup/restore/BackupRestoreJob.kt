@@ -1,0 +1,195 @@
+package eu.kanade.tachiyomi.data.backup.restore
+
+import android.content.Context
+import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.os.Build
+import androidx.core.net.toUri
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
+import androidx.work.OneTimeWorkRequest
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import eu.kanade.tachiyomi.data.BackupRestoreStatus
+import eu.kanade.tachiyomi.data.backup.BackupNotifier
+import eu.kanade.tachiyomi.data.event.AppEvent
+import eu.kanade.tachiyomi.data.notification.Notifications
+import eu.kanade.tachiyomi.util.system.cancelNotification
+import eu.kanade.tachiyomi.util.system.isRunning
+import eu.kanade.tachiyomi.util.system.setForegroundSafely
+import eu.kanade.tachiyomi.util.system.workManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import logcat.LogPriority
+import mihon.app.di.globalAppGraph
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.util.lang.launchIO
+import tachiyomi.core.common.util.system.logcat
+import tachiyomi.i18n.MR
+
+class BackupRestoreJob(private val context: Context, workerParams: WorkerParameters) :
+    CoroutineWorker(context, workerParams) {
+
+    private val notifier = BackupNotifier(context)
+
+    // KMK -->
+    private val backupRestoreStatus: BackupRestoreStatus = globalAppGraph.backupRestoreStatus
+    // KMK <--
+
+    override suspend fun doWork(): Result {
+        val uri = inputData.getString(LOCATION_URI_KEY)?.toUri()
+        val options = inputData.getBooleanArray(OPTIONS_KEY)?.let { RestoreOptions.fromBooleanArray(it) }
+
+        if (uri == null || options == null) {
+            return Result.failure()
+        }
+
+        // KMK -->
+        backupRestoreStatus.start()
+        // KMK <--
+
+        val isSync = inputData.getBoolean(SYNC_KEY, false)
+
+        setForegroundSafely()
+
+        return try {
+            BackupRestorer(context, notifier, isSync).restore(uri, options)
+            // KMK -->
+            // Kick off a chapter refresh and reconcile restored tracking entries with the
+            // remote services right away instead of waiting for the next scheduled update.
+            // The banner listens on backupRestoreStatus, so stop() it BEFORE the follow-up
+            // tracker refresh: refreshing every track on a large library can run for a
+            // minute over rate-limited APIs, and by then the restore itself is done.
+            backupRestoreStatus.stop()
+            if (options.libraryEntries && !isSync) {
+                // KMK --> Off this worker. `doWork` is what keeps the job foregrounded, and
+                // WorkManager holds its progress notification until the worker returns - so
+                // reconciling every track here (a rate-limited API call per entry, half an hour on
+                // a large library) left "Restoring backup 100%" pinned on screen long after the
+                // restore itself had finished. The refresh is best-effort reconciliation, so it
+                // runs on the app scope and the worker reports success now.
+                launchIO {
+                    try {
+                        globalAppGraph.refreshTracks.awaitAllTracks()
+                    } catch (e: Exception) {
+                        logcat(LogPriority.ERROR, e) { "Post-restore tracker sync failed" }
+                    }
+                }
+                // KMK <--
+            }
+            // KMK <--
+            globalAppGraph.appEventBus.emit(
+                AppEvent.BackupRestored(mode = if (isSync) "sync" else "manual"),
+            )
+            // KMK <--
+            Result.success()
+        } catch (e: Exception) {
+            if (e is CancellationException) {
+                notifier.showRestoreError(context.stringResource(MR.strings.restoring_backup_canceled))
+                Result.success()
+            } else {
+                logcat(LogPriority.ERROR, e)
+                notifier.showRestoreError(e.message)
+                Result.failure()
+            }
+        } finally {
+            context.cancelNotification(Notifications.ID_RESTORE_PROGRESS)
+            // KMK -->
+            // Idempotent for the error path; the success path above already stopped it.
+            backupRestoreStatus.stop()
+            // KMK <--
+        }
+    }
+
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        return ForegroundInfo(
+            Notifications.ID_RESTORE_PROGRESS,
+            notifier.showRestoreProgress().build(),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            } else {
+                0
+            },
+        )
+    }
+
+    companion object {
+        fun isRunning(context: Context): Boolean {
+            return context.workManager.isRunning(TAG)
+        }
+
+        fun start(
+            context: Context,
+            uri: Uri,
+            options: RestoreOptions,
+            sync: Boolean = false,
+        ) {
+            // SY -->
+            enqueue(context, uri, options, sync)
+            // SY <--
+        }
+
+        // SY -->
+
+        /**
+         * Enqueues a restore and suspends until it finishes, returning whether it
+         * succeeded. If another restore is already running (the KEEP policy drops
+         * the new request), waits for that one instead — the data can't be applied
+         * concurrently either way.
+         */
+        suspend fun startAndAwaitSuccess(
+            context: Context,
+            uri: Uri,
+            options: RestoreOptions,
+            sync: Boolean = false,
+        ): Boolean {
+            val request = enqueue(context, uri, options, sync)
+            val own = context.workManager.getWorkInfoByIdFlow(request.id)
+                .first { it == null || it.state.isFinished }
+            if (own != null) {
+                return own.state == WorkInfo.State.SUCCEEDED
+            }
+            val chain = context.workManager.getWorkInfosForUniqueWorkFlow(TAG)
+                .first { infos -> infos.all { it.state.isFinished } }
+            return chain.all { it.state == WorkInfo.State.SUCCEEDED }
+        }
+
+        private fun enqueue(
+            context: Context,
+            uri: Uri,
+            options: RestoreOptions,
+            sync: Boolean,
+        ): OneTimeWorkRequest {
+            val inputData = workDataOf(
+                LOCATION_URI_KEY to uri.toString(),
+                SYNC_KEY to sync,
+                OPTIONS_KEY to options.asBooleanArray(),
+            )
+            val request = OneTimeWorkRequestBuilder<BackupRestoreJob>()
+                .addTag(TAG)
+                .setInputData(inputData)
+                .build()
+            context.workManager.enqueueUniqueWork(TAG, ExistingWorkPolicy.KEEP, request)
+            return request
+        }
+        // SY <--
+
+        fun stop(context: Context) {
+            context.workManager.cancelUniqueWork(TAG)
+            // KMK -->
+            val backupRestoreStatus: BackupRestoreStatus = globalAppGraph.backupRestoreStatus
+            runBlocking { backupRestoreStatus.stop() }
+            // KMK <--
+        }
+    }
+}
+
+private const val TAG = "BackupRestore"
+
+private const val LOCATION_URI_KEY = "location_uri" // String
+private const val SYNC_KEY = "sync" // Boolean
+private const val OPTIONS_KEY = "options" // BooleanArray

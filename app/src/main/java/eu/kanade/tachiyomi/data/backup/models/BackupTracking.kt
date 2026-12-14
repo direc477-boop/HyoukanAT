@@ -1,0 +1,99 @@
+package eu.kanade.tachiyomi.data.backup.models
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.protobuf.ProtoNumber
+import tachiyomi.domain.track.model.Track
+
+@Serializable
+data class BackupTracking(
+    // in 1.x some of these values have different types or names
+    @ProtoNumber(1) var syncId: Int = 0,
+    // LibraryId is not null in 1.x. Default 0 so SyncYomi v2 responses that omit the
+    // field (tracker never set a remote library id) still decode.
+    @ProtoNumber(2) var libraryId: Long = 0,
+    @Deprecated("Use mediaId instead", level = DeprecationLevel.WARNING)
+    @ProtoNumber(3)
+    var mediaIdInt: Int = 0,
+    // trackingUrl is called mediaUrl in 1.x
+    @ProtoNumber(4) var trackingUrl: String = "",
+    @ProtoNumber(5) var title: String = "",
+    // lastChapterRead is called last read, and it has been changed to a float in 1.x
+    @ProtoNumber(6) var lastChapterRead: Float = 0F,
+    @ProtoNumber(7) var totalChapters: Int = 0,
+    @ProtoNumber(8) var score: Float = 0F,
+    @ProtoNumber(9) var status: Int = 0,
+    // startedReadingDate is called startReadTime in 1.x
+    @ProtoNumber(10) var startedReadingDate: Long = 0,
+    // finishedReadingDate is called endReadTime in 1.x
+    @ProtoNumber(11) var finishedReadingDate: Long = 0,
+    @ProtoNumber(12) var private: Boolean = false,
+    @ProtoNumber(100) var mediaId: Long = 0,
+    // KMK -->
+    @ProtoNumber(102) var rereadCount: Int = 0,
+    // KMK <--
+) {
+
+    @Suppress("DEPRECATION")
+    fun getTrackImpl(): Track {
+        return Track(
+            id = -1,
+            mangaId = -1,
+            trackerId = this@BackupTracking.syncId.toLong(),
+            remoteId = if (this@BackupTracking.mediaIdInt != 0) {
+                this@BackupTracking.mediaIdInt.toLong()
+            } else {
+                this@BackupTracking.mediaId
+            },
+            libraryId = this@BackupTracking.libraryId,
+            title = this@BackupTracking.title,
+            lastChapterRead = this@BackupTracking.lastChapterRead.toDouble(),
+            totalChapters = this@BackupTracking.totalChapters.toLong(),
+            score = this@BackupTracking.score.toDouble(),
+            status = this@BackupTracking.status.toLong(),
+            startDate = this@BackupTracking.startedReadingDate,
+            finishDate = this@BackupTracking.finishedReadingDate,
+            remoteUrl = this@BackupTracking.trackingUrl,
+            private = this@BackupTracking.private,
+            // KMK -->
+            rereadCount = this@BackupTracking.rereadCount,
+            // KMK <--
+        )
+    }
+}
+
+val backupTrackMapper = {
+        _: Long,
+        _: Long,
+        syncId: Long,
+        mediaId: Long,
+        remoteUrl: String,
+        libraryId: Long?,
+        title: String,
+        lastChapterRead: Double,
+        totalChapters: Long,
+        status: Long,
+        score: Double,
+        startDate: Long,
+        finishDate: Long,
+        private: Boolean,
+        rereadCount: Long,
+    ->
+    BackupTracking(
+        syncId = syncId.toInt(),
+        mediaId = mediaId,
+        // forced not null so its compatible with 1.x backup system
+        libraryId = libraryId ?: 0,
+        title = title,
+        lastChapterRead = lastChapterRead.toFloat(),
+        totalChapters = totalChapters.toInt(),
+        score = score.toFloat(),
+        status = status.toInt(),
+        startedReadingDate = startDate,
+        finishedReadingDate = finishDate,
+        trackingUrl = remoteUrl,
+        private = private,
+        // KMK -->
+        rereadCount = rereadCount.toInt(),
+        // KMK <--
+    )
+}

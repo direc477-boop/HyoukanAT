@@ -1,0 +1,38 @@
+# NOTICE
+
+## Product and project lineage
+
+**Product:** HyoukanAT (HouriATVibe)
+
+This project is a combined fork uniting:
+
+- **Houri / Hyoukan** ← **Komikku** ← **TachiyomiSY** ← **Mihon** ← **Tachiyomi**
+- **TachiyomiATVibe** ← **TachiyomiAT** ← **Mihon** ← **Tachiyomi**
+
+Original Tachiyomi / TachiyomiAT copyright: Copyright © 2015 Javier Tomás.
+
+This product includes software developed by the Tachiyomi, Mihon, TachiyomiSY, Komikku, Houri (Hyoukan), TachiyomiAT, and TachiyomiATVibe projects under the Apache License, Version 2.0.
+
+## Modifications
+
+HyoukanAT / HouriATVibe contains modifications and additions made for this fork, including:
+
+- Integration of the Houri reader/WebGPU/EPUB/LN stack with the TachiyomiATVibe on-device manga translation pipeline.
+- LiteRT 2.3.2 GPU/NPU acceleration (`litert-npu-runtime-qualcomm`, `litert-npu-runtime-mediatek`) and Qualcomm QNN Runtime 2.52.0 integration with on-disk NPU caching and ONNX fallback paths.
+- Multi-model text/bubble detection fusion (`DetectionFusion`), script-aware RTL/LTR reading order detection, oval `BubbleMaskRle` text layout, and flat-bubble inpainting bypass.
+- On-device manga colorization (Manga Colorization v2 ONNX & LiteRT W8A8), MIT 48px CTC OCR, optional/on-demand Fumeto offline JA→EN translation (`FumetoModelDownloader`), and `.avif`/`.jxl`/`.heif` decoding fallback.
+
+## Vendored and embedded third-party source files
+
+- `presentation-core/src/main/java/tachiyomi/presentation/core/components/material/Scaffold.kt` and `presentation-core/src/main/java/tachiyomi/presentation/core/util/Elevation.kt`: Android Open Source Project, Copyright © 2021, Apache License 2.0.
+- `presentation-core/src/main/java/tachiyomi/presentation/core/util/Scrollbar.kt`: Albert Chang, Copyright © 2022, MIT License.
+- `external/webgpuviewer-houri/`: Copyright © 2026 w, MIT License (see `external/webgpuviewer-houri/LICENSE`).
+
+## Third-party libraries, models, fonts, and binary SDKs
+
+Third-party libraries, machine-learning model weights, fonts, and proprietary NPU/ML runtime binaries are licensed under their own respective terms and are not covered by the root Apache License 2.0 unless explicitly stated by their upstream authors.
+
+See:
+- The in-app **Open Source Licenses** screen (generated via AboutLibraries).
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for model weights, fonts, and binary SDK notices.
+- [docs/MODEL_SOURCES.md](docs/MODEL_SOURCES.md) for pinned model provenance, SHA-256 digests, conversion recipes, and license caveats.

@@ -1,0 +1,92 @@
+package eu.kanade.presentation.translation
+
+import androidx.compose.runtime.Composable
+import dev.icerock.moko.resources.StringResource
+import eu.kanade.presentation.components.SelectorOption
+import eu.kanade.translation.engines.translator.AiTranslatorKind
+import eu.kanade.translation.engines.translator.StandardTranslatorKind
+import tachiyomi.domain.translation.AiEngine
+import tachiyomi.domain.translation.ColorizationModel
+import tachiyomi.domain.translation.ColorizationQualityPreset
+import tachiyomi.domain.translation.NeuralInpaintModel
+import tachiyomi.domain.translation.OcrModel
+import tachiyomi.domain.translation.StandardEngine
+import tachiyomi.i18n.at.ATMR
+import tachiyomi.presentation.core.i18n.stringResource
+
+/** Option lists shared by the reader translation sheet and the batch dialog. */
+
+internal val standardEngineOptions: List<SelectorOption<StandardEngine>> =
+    StandardTranslatorKind.entries.map { kind ->
+        SelectorOption(
+            value = StandardEngine.valueOf(kind.name),
+            label = kind.label,
+        )
+    }
+
+internal val aiProviderOptions: List<SelectorOption<AiEngine>> =
+    AiTranslatorKind.entries.map { kind ->
+        SelectorOption(
+            value = kind.engine,
+            label = kind.label,
+        )
+    }
+
+@Composable
+internal fun ocrModelOptions(): List<SelectorOption<OcrModel>> = listOf(
+    SelectorOption(
+        value = OcrModel.PADDLEOCR_V6_SMALL,
+        label = "PaddleOCR v6",
+        subtitle = stringResource(ATMR.strings.reader_translation_ocr_paddle_summary),
+    ),
+    SelectorOption(
+        value = OcrModel.OCR_48PX_CTC,
+        label = "OCR 48px CTC",
+        subtitle = "Manga CJK/EN CTC (sin bucles)",
+    ),
+    SelectorOption(
+        value = OcrModel.MANGAOCR,
+        label = "Manga-OCR",
+        subtitle = stringResource(ATMR.strings.reader_translation_ocr_mangaocr_summary),
+    ),
+    SelectorOption(
+        value = OcrModel.MLKIT,
+        label = "Google MLKit",
+        subtitle = stringResource(ATMR.strings.reader_translation_ocr_mlkit_summary),
+    ),
+)
+
+@Composable
+internal fun neuralInpaintOptions(): List<SelectorOption<NeuralInpaintModel>> = listOf(
+    SelectorOption(NeuralInpaintModel.AOT_GAN, "AOT-GAN", "512px High Speed (Default)"),
+    SelectorOption(NeuralInpaintModel.LAMA_LITERT_GPU, "Manga LaMa", "LiteRT GPU Accelerated"),
+)
+
+/** Selectable colorization models — single source shared by reader sheet and settings screens. */
+internal val colorizationModelValues: List<ColorizationModel> = listOf(
+    ColorizationModel.MANGA_COLORIZATION_V2_ONNX_CPU,
+    ColorizationModel.MANGA_COLORIZATION_V2_LITERT_INT8,
+    ColorizationModel.MANGA_COLORIZATION_V2_NPU_W8A8,
+)
+
+@Composable
+internal fun colorizationModelOptions(): List<SelectorOption<ColorizationModel>> =
+    colorizationModelValues.map { value ->
+        when (value) {
+            ColorizationModel.MANGA_COLORIZATION_V2_ONNX_CPU -> SelectorOption(
+                value = value,
+                label = "MCV2 Original (ONNX INT8)",
+                subtitle = "Resolución dinámica · Alta fidelidad (Por defecto)",
+            )
+            ColorizationModel.MANGA_COLORIZATION_V2_LITERT_INT8 -> SelectorOption(
+                value = value,
+                label = "MCV2 LiteRT HQ",
+                subtitle = "512×768 Alta Fidelidad (Rápido CPU)",
+            )
+            ColorizationModel.MANGA_COLORIZATION_V2_NPU_W8A8 -> SelectorOption(
+                value = value,
+                label = "MCV2 LiteRT NPU",
+                subtitle = "512×768 Ultra Rápido (Snapdragon / MediaTek NPU · Fallback CPU)",
+            )
+        }
+    }

@@ -1,0 +1,79 @@
+name: PR Build Check
+
+on:
+  pull_request:
+    paths:
+      - '**'
+      - '!**.md'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Preview APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Add swap space (8GB for R8)
+        run: |
+          if ! swapon --show | grep -q /swapfile; then
+            sudo fallocate -l 8G /swapfile
+            sudo chmod 600 /swapfile
+            sudo mkswap /swapfile
+            sudo swapon /swapfile
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: scripts/converters/requirements.txt
+
+      - name: Install model converter dependencies
+        run: python3 -m pip install -r scripts/converters/requirements.txt
+
+      - name: Cache provisioned models
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/models
+          key: ${{ runner.os }}-models-${{ hashFiles('scripts/models.manifest', 'scripts/fetch_models.py') }}-pr
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-cleanup: on-success
+          add-job-summary: on-failure
+
+      - name: Assemble Preview APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assemblePreview -Pmodels.skipLocalOnly=true --build-cache --max-workers=4
+        env:
+          JAVA_TOOL_OPTIONS: -Xmx4g
+
+      - name: Upload Preview APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: HyoukanAT-PR-preview-${{ github.run_number }}
+          path: app/build/outputs/apk/preview/*.apk
+          if-no-files-found: error

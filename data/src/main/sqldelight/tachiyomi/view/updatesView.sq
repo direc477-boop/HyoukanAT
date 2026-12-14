@@ -1,0 +1,108 @@
+-- NOTE: must update MERGED_SOURCE_ID (6969) here
+CREATE VIEW updatesView AS
+SELECT
+    manga.id AS mangaId,
+    manga.remote_title AS mangaTitle,
+    chapter.id AS chapterId,
+    chapter.remote_name AS chapterName,
+    chapter.remote_scanlator AS scanlator,
+    chapter.remote_url AS chapterUrl,
+    chapter.user_read AS read,
+    chapter.user_bookmark AS bookmark,
+    -- KMK --> Why the chapter was bookmarked. Without it the update list could not tint the
+    -- bookmark, so every coloured bookmark fell back to the theme's primary there while the
+    -- details screen (which reads the chapter directly) showed the colour.
+    chapter.user_bookmark_color AS bookmarkColor,
+    chapter.user_last_page_read AS lastPageRead,
+    manga.source_id AS sourceId,
+    manga.user_favorite_at IS NOT NULL AS favorite,
+    manga.remote_cover AS thumbnailUrl,
+    manga.state_cover_last_modified AS coverLastModified,
+    chapter.remote_date_upload AS dateUpload,
+    chapter.state_date_fetch AS dateFetch,
+    excluded_scanlator.scanlator AS excludedScanlator
+FROM manga JOIN chapter
+ON manga.id = chapter.manga_id
+LEFT JOIN excluded_scanlator
+ON manga.id = excluded_scanlator.manga_id
+AND chapter.remote_scanlator = excluded_scanlator.scanlator
+WHERE user_favorite_at IS NOT NULL AND source_id <> 6969
+AND state_date_fetch > user_favorite_at
+UNION
+SELECT
+    manga.id AS mangaId,
+    manga.remote_title AS mangaTitle,
+    chapter.id AS chapterId,
+    chapter.remote_name AS chapterName,
+    chapter.remote_scanlator AS scanlator,
+    chapter.remote_url AS chapterUrl,
+    chapter.user_read AS read,
+    chapter.user_bookmark AS bookmark,
+    -- KMK --> Same column as the non-merged branch above: both halves of a UNION must agree on
+    -- the column list, or SQLite rejects the view outright.
+    chapter.user_bookmark_color AS bookmarkColor,
+    chapter.user_last_page_read AS lastPageRead,
+    manga.source_id AS sourceId,
+    manga.user_favorite_at IS NOT NULL AS favorite,
+    manga.remote_cover AS thumbnailUrl,
+    manga.state_cover_last_modified AS coverLastModified,
+    chapter.remote_date_upload AS dateUpload,
+    chapter.state_date_fetch AS dateFetch,
+    excluded_scanlator.scanlator AS excludedScanlator
+FROM manga
+LEFT JOIN (
+    SELECT merged.manga_id,merged.merge_id
+    FROM merged
+    GROUP BY merged.merge_id
+) AS ME
+ON ME.merge_id = manga.id
+JOIN chapter
+ON ME.manga_id = chapter.manga_id
+LEFT JOIN excluded_scanlator
+ON manga.id = excluded_scanlator.manga_id
+AND chapter.remote_scanlator = excluded_scanlator.scanlator
+WHERE user_favorite_at IS NOT NULL AND source_id = 6969
+AND state_date_fetch > user_favorite_at
+ORDER BY dateFetch DESC;
+
+getRecentUpdatesWithFilters:
+SELECT
+    mangaId, mangaTitle, chapterId, chapterName, scanlator, chapterUrl, read, bookmark,
+    bookmarkColor, lastPageRead, sourceId, favorite, thumbnailUrl, coverLastModified, dateUpload,
+    dateFetch, excludedScanlator
+FROM updatesView
+WHERE dateUpload > :after
+AND (:read IS NULL OR read = :read)
+-- Started means some progress but not finished, Read means finished chapter, thus:
+AND (
+    :started IS NULL
+    OR (:started = 1 AND lastPageRead > 0 AND read = 0)
+    OR (:started = 0 AND lastPageRead = 0 AND read = 0)
+)
+AND (:bookmarked IS NULL OR bookmark = :bookmarked)
+AND (excludedScanlator IS NULL OR :hideExcludedScanlators = 0)
+LIMIT :limit;
+
+-- KMK: Mihon's #4022 split: SQLite only uses a partial index when the query's own condition
+-- matches it, which a bound parameter never does, so a single "read = :read" lookup walked the
+-- whole fetch-date index while the status is written into each query and is served by the
+-- partial index over unread chapters.
+getReadUpdates:
+SELECT
+    mangaId, mangaTitle, chapterId, chapterName, scanlator, chapterUrl, read, bookmark,
+    bookmarkColor, lastPageRead, sourceId, favorite, thumbnailUrl, coverLastModified, dateUpload,
+    dateFetch, excludedScanlator
+FROM updatesView
+WHERE read = 1
+AND dateUpload > :after
+LIMIT :limit;
+
+getUnreadUpdates:
+SELECT
+    mangaId, mangaTitle, chapterId, chapterName, scanlator, chapterUrl, read, bookmark,
+    bookmarkColor, lastPageRead, sourceId, favorite, thumbnailUrl, coverLastModified, dateUpload,
+    dateFetch, excludedScanlator
+FROM updatesView
+WHERE read = 0
+AND dateUpload > :after
+LIMIT :limit;

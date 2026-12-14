@@ -1,0 +1,45 @@
+package eu.kanade.tachiyomi.ui.browse.extension
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import dev.zacsweers.metrox.viewmodel.metroViewModel
+import eu.kanade.presentation.browse.ExtensionFilterScreen
+import kotlinx.coroutines.flow.collectLatest
+import mihon.core.navigation.util.LocalBackStack
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.screens.LoadingScreen
+
+@Composable
+fun ExtensionFilterScreen() {
+    val context = LocalContext.current
+    val backStack = LocalBackStack.current
+    val viewModel = metroViewModel<ExtensionFilterViewModel>()
+    val state by viewModel.state.collectAsState()
+
+    if (state is ExtensionFilterState.Loading) {
+        LoadingScreen()
+        return
+    }
+
+    val successState = state as ExtensionFilterState.Success
+
+    ExtensionFilterScreen(
+        navigateUp = backStack::removeLastOrNull,
+        state = successState,
+        onClickToggle = viewModel::toggle,
+    )
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collectLatest {
+            when (it) {
+                ExtensionFilterEvent.FailedFetchingLanguages -> {
+                    context.stringResource(MR.strings.internal_error)
+                }
+            }
+        }
+    }
+}

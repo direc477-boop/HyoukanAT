@@ -1,0 +1,48 @@
+# Keep entrypoints invoked by AndroidJUnitRunner and OnDeviceQualityAuditTest when building
+# preview with -PtestBuildType=preview (so R8 in base.apk does not strip methods called from
+# app-preview-androidTest.apk).
+-keep class androidx.tracing.** { *; }
+-keep class androidx.concurrent.** { *; }
+-keep class androidx.core.content.res.ResourcesCompat { *; }
+-keep class eu.kanade.tachiyomi.R$font { *; }
+-keep class kotlinx.coroutines.BuildersKt** { *; }
+-keep class kotlin.io.FilesKt** { *; }
+
+-keep class eu.kanade.tachiyomi.ui.reader.viewer.TranslationOverlayView { *; }
+-keep class eu.kanade.translation.engines.vision.ocr.RoiPageRecognitionEngine { *; }
+-keep class eu.kanade.translation.engines.translator.TranslationEngineBuilder { *; }
+-keep class eu.kanade.translation.engines.translator.BaseTranslator { *; }
+-keep class eu.kanade.translation.engines.translator.providers.MLKitTranslator { *; }
+-keep class eu.kanade.translation.engines.translator.providers.GoogleTranslator { *; }
+-keep class eu.kanade.translation.engines.rendering.ProductionTextMeasurer { *; }
+-keep class eu.kanade.translation.engines.rendering.TextLayoutPlanner { *; }
+-keep class eu.kanade.translation.model.PageTranslation { *; }
+-keep class eu.kanade.translation.model.TranslationBlock { *; }
+-keep class eu.kanade.translation.model.TextRecognizerLanguage { *; }
+-keep class eu.kanade.translation.model.TextTranslatorLanguage { *; }
+-keep class eu.kanade.translation.engines.inpainting.InpaintingMode { *; }
+-keep class tachiyomi.domain.translation.NeuralInpaintModel { *; }
+-keep class tachiyomi.domain.translation.OcrModel { *; }
+-keep class eu.kanade.translation.engines.runtime.onnx.OnnxModelStore { *; }
+-keep class eu.kanade.translation.engines.runtime.onnx.OnnxModelStore$* { *; }
+-keep class eu.kanade.translation.engines.runtime.onnx.ModelPaths { *; }
+-keep class eu.kanade.translation.engines.runtime.onnx.HardwareDiscoveryEngine { *; }
+-keep class eu.kanade.translation.engines.runtime.onnx.HardwareDiscoveryEngine$* { *; }
+-keep class eu.kanade.translation.engines.vision.segmentation.OnnxBubbleSegmenter { *; }
+-keep class eu.kanade.translation.engines.vision.detection.OnnxPageTextDetector { *; }
+-keep class eu.kanade.translation.engines.vision.detection.OnnxPanelDetector { *; }
+-keep class eu.kanade.translation.engines.vision.ocr.PaddleOcrV6DetEngine { *; }
+-keep class eu.kanade.translation.engines.vision.ocr.PaddleOcrV6DetTiming { *; }
+-keep class eu.kanade.translation.engines.vision.ocr.PaddleOcrV6SmallEngine { *; }
+-keep class eu.kanade.translation.engines.coloring.NpuMangaColorizationEngine { *; }
+-keep class eu.kanade.translation.engines.coloring.LiteRtMangaColorizationEngine { *; }
+-keep class eu.kanade.translation.engines.coloring.OnnxMangaColorizationEngine { *; }
+-keep class eu.kanade.translation.engines.coloring.PageColorDetector { *; }
+-keep class eu.kanade.translation.engines.coloring.PageColorDetector$* { *; }
+-keep class eu.kanade.translation.engines.runtime.onnx.DeviceCapability { *; }
+-keep class eu.kanade.translation.engines.runtime.onnx.PaddleOcrSessionFactory { *; }
+-keep class tachiyomi.domain.translation.PaddleOcrExecutionProvider { *; }
+-keep class eu.kanade.translation.model.Detection { *; }
+-keep class eu.kanade.translation.engines.runtime.onnx.PaddleOcrV6DetPaths { *; }
+-keep class eu.kanade.translation.engines.runtime.onnx.PaddleOcrV6SmallPaths { *; }
+-keep class eu.kanade.translation.engines.vision.detection.DetectionFusion { *; }

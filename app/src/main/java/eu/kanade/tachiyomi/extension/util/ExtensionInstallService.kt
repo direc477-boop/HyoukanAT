@@ -1,0 +1,157 @@
+package eu.kanade.tachiyomi.extension.util
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.os.IBinder
+import androidx.core.content.ContextCompat
+import eu.kanade.domain.base.BasePreferences
+import eu.kanade.tachiyomi.R
+import eu.kanade.tachiyomi.data.notification.Notifications
+import eu.kanade.tachiyomi.extension.installer.Installer
+import eu.kanade.tachiyomi.extension.installer.PackageInstallerInstaller
+import eu.kanade.tachiyomi.extension.installer.ShizukuInstaller
+import eu.kanade.tachiyomi.extension.util.ExtensionInstaller.Companion.EXTRA_DOWNLOAD_ID
+import eu.kanade.tachiyomi.util.system.getSerializableExtraCompat
+import eu.kanade.tachiyomi.util.system.notificationBuilder
+import exh.log.xLogD
+import exh.log.xLogE
+import exh.log.xLogI
+import exh.log.xLogW
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.i18n.MR
+
+/**
+ * Foreground service that stages and installs extension APKs via [PackageInstallerInstaller] or
+ * [ShizukuInstaller]. Uses [ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC] because installs can
+ * wait on multiple system confirmation dialogs; `shortService` times out after ~3 minutes.
+ */
+class ExtensionInstallService : Service() {
+
+    private var installer: Installer? = null
+
+    override fun onCreate() {
+        val notification = notificationBuilder(Notifications.CHANNEL_EXTENSIONS_UPDATE) {
+            setSmallIcon(R.drawable.ic_houri)
+            setColor(ContextCompat.getColor(applicationContext, R.color.ic_launcher))
+            setLargeIcon(BitmapFactory.decodeResource(applicationContext.resources, R.drawable.houri))
+            setAutoCancel(false)
+            setOngoing(true)
+            setShowWhen(false)
+            setContentTitle(stringResource(MR.strings.ext_install_service_notif))
+            setProgress(100, 100, true)
+        }.build()
+        // KMK --> Android 15+ budgets every dataSync foreground service at ~6 hours per 24; once
+        // the budget is exhausted, startForeground throws ForegroundServiceStartNotAllowed
+        // Exception ("Time limit already exhausted for foreground service type dataSync") and
+        // an exception thrown out of onCreate kills the whole process - a crash loop, because
+        // the auto-update worker retries the install on the next run. Degrade instead of
+        // crashing: retry the promotion as a shortService (no 24-hour budget; ~3-minute cap,
+        // answered by onTimeout), and if even that is refused continue as a plain background
+        // service. In the degraded cases the system may tear the install down mid-confirmation,
+        // but the package session is abandoned cleanly by the platform - strictly better than
+        // killing the app.
+        // KMK <--
+        startForegroundCompat(notification)
+    }
+
+    // KMK --> See onCreate. The ladder: dataSync, then shortService (API 34+), then none.
+    // Catching Exception rather than ForegroundServiceStartNotAllowedException directly keeps
+    // the class reference off API < 31 builds of this code path; every failure mode has the
+    // same answer, so specificity would buy nothing. KMK <--
+    private fun startForegroundCompat(notification: android.app.Notification) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            startForeground(Notifications.ID_EXTENSION_INSTALLER, notification)
+            return
+        }
+        try {
+            startForeground(
+                Notifications.ID_EXTENSION_INSTALLER,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+            return
+        } catch (e: Exception) {
+            xLogE(
+                "[ExtInstall] dataSync foreground refused (${e.javaClass.simpleName}: ${e.message}) - retrying as shortService",
+                e,
+            )
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                startForeground(
+                    Notifications.ID_EXTENSION_INSTALLER,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE,
+                )
+                return
+            } catch (e: Exception) {
+                xLogE(
+                    "[ExtInstall] shortService foreground refused (${e.javaClass.simpleName}: ${e.message}) - continuing without foreground",
+                    e,
+                )
+            }
+        }
+    }
+
+    override fun onTimeout(flags: Int) {
+        // shortService calls this instead of killing the process when its ~3-minute cap runs
+        // out. The staged install sessions are abandoned by the platform on stopSelf; the
+        // pending user-confirmation dialog, if any, is simply dismissed.
+        xLogW("[ExtInstall] shortService time cap reached - stopping install service")
+        stopSelf()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val uri = intent?.data
+        val id = intent?.getLongExtra(EXTRA_DOWNLOAD_ID, -1)?.takeIf { it != -1L }
+        val installerUsed = intent?.getSerializableExtraCompat<BasePreferences.ExtensionInstaller>(EXTRA_INSTALLER)
+        xLogI("[ExtInstall] onStartCommand id=$id installer=$installerUsed uri=$uri")
+        if (uri == null || id == null || installerUsed == null) {
+            xLogE("[ExtInstall] onStartCommand: missing params, stopping service")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (installer == null) {
+            installer = when (installerUsed) {
+                BasePreferences.ExtensionInstaller.PACKAGEINSTALLER -> PackageInstallerInstaller(this)
+                BasePreferences.ExtensionInstaller.SHIZUKU -> ShizukuInstaller(this)
+                else -> {
+                    xLogE("Not implemented for installer $installerUsed")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+            }
+        }
+        installer?.addToQueue(id, uri)
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        installer?.onDestroy()
+        installer = null
+    }
+
+    override fun onBind(i: Intent?): IBinder? = null
+
+    companion object {
+        private const val EXTRA_INSTALLER = "EXTRA_INSTALLER"
+
+        fun getIntent(
+            context: Context,
+            downloadId: Long,
+            uri: Uri,
+            installer: BasePreferences.ExtensionInstaller,
+        ): Intent {
+            return Intent(context, ExtensionInstallService::class.java)
+                .setDataAndType(uri, ExtensionInstaller.APK_MIME)
+                .putExtra(EXTRA_DOWNLOAD_ID, downloadId)
+                .putExtra(EXTRA_INSTALLER, installer)
+        }
+    }
+}

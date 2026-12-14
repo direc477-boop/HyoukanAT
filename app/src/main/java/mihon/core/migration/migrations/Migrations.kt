@@ -1,0 +1,63 @@
+package mihon.core.migration.migrations
+
+import mihon.core.migration.Migration
+
+val migrations: List<Migration>
+    get() = listOf(
+        SetupBackupCreateMigration(),
+        SetupLibraryUpdateMigration(),
+        SetupEHentaiUpdateMigration(),
+        SetupSyncDataMigration(),
+        // MergedMangaRewriteMigration(),
+        // LogoutFromMALMigration(),
+        // MoveDOHSettingMigration(),
+        // ResetRotationSettingMigration(),
+        // ResetReaderSettingsMigration(),
+        // DeleteOldMangaDexTracksMigration(),
+        // RemoveOldReaderThemeMigration(),
+        // RemoveShorterLibraryUpdatesMigration(),
+        // MoveLibrarySortingSettingsMigration(),
+        // RemoveShortLibraryUpdatesMigration(),
+        // MoveLibraryNonCompleteSettingMigration(),
+        // DeleteOldEhFavoritesDatabaseMigration(),
+        // MoveSecureScreenSettingMigration(),
+        // ChangeMiuiExtensionInstallerMigration(),
+        // MoveCoverOnlyGridSettingMigration(),
+        // MoveCatalogueCoverOnlyGridSettingMigration(),
+        // MoveLatestToFeedMigration(),
+        // MoveReaderTapSettingMigration(),
+        // MoveSortingModeSettingsMigration(),
+        // MoveSortingModeSettingMigration(),
+        // AlwaysBackupMigration(),
+        // ResetFilterAndSortSettingsMigration(),
+        // ChangeThemeModeToUppercaseMigration(),
+        // MoveReadingButtonSettingMigration(),
+        // ChangeTrackingQueueTypeMigration(),
+        // RemoveUpdateCheckerJobsMigration(),
+        // RemoveBatteryNotLowRestrictionMigration(),
+        // MoveRelativeTimeSettingMigration(),
+        // ClearBrokenPagePreviewCacheMigration(),
+        // MoveSettingsToPrivateOrAppStateMigration(),
+        // MoveExtensionRepoSettingsMigration(),
+        // MoveCacheToDiskSettingMigration(),
+        // MoveEncryptionSettingsToAppStateMigration(),
+        // KMK -->
+        IntegratedHentaiMigration(),
+        SetupAppUpdateMigration(),
+        EHentaiMigration(),
+        MergedMangaDedupeModeMigration(),
+        DropLegacyTranslationCacheMigration(),
+        ContentWarningMigration(),
+        RemoveMullvadDnsMigration(),
+        RemoveMdListTracksMigration(),
+        // KMK <--
+        TrustExtensionRepositoryMigration(),
+        CategoryPreferencesCleanupMigration(),
+        RemoveDuplicateReaderPreferenceMigration(),
+        // KMK -->
+        DisabledRepoMigration(),
+        SyncPrefKeyMigration(),
+        ChapterUrlHashMigration(),
+        MigrateSuwayomiTrackerIdMigration(),
+        // KMK <--
+    )

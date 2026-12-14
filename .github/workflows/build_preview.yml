@@ -83,8 +83,19 @@ jobs:
         env:
           JAVA_TOOL_OPTIONS: -Xmx4g
 
+      - name: Check signing configuration
+        id: check_signing
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            echo "has_key=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_key=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Sign APK (if signing secrets are configured)
-        if: ${{ secrets.SIGNING_KEY != '' }}
+        if: steps.check_signing.outputs.has_key == 'true'
         uses: r0adkll/sign-android-release@v1
         with:
           releaseDirectory: app/build/outputs/apk/preview

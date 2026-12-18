@@ -179,8 +179,7 @@
       "path": "coloring/manga_colorize_litert_w8a8.tflite",
       "size_bytes": 31891552,
       "sha256": "421ed4c88e865df4fa713fb31ad425b238a827f490fc25dc9a64905c24b43dc1",
-      "source_url": "https://huggingface.co/Faridzar/manga-colorization-v2-onnx/resolve/main/manga-colorize-fp16.onnx",
-      "local_only": true
+      "source_url": "https://github.com/direc477-boop/HyoukanAT/releases/download/litert-npu-models-v1/manga_colorize_litert_w8a8.tflite"
     },
     {
       "path": "ocr/ocr-48px-ctc/alphabet-all-v5.txt",
@@ -204,22 +203,19 @@
       "path": "coloring/manga_colorize_litert_npu_w8a8.tflite",
       "size_bytes": 32804944,
       "sha256": "449d05686c82cfed54fc7254f31b93dac26031eb9a6a197c78178da16c47f7b8",
-      "source_url": "https://huggingface.co/Faridzar/manga-colorization-v2-onnx/resolve/main/manga-colorize-fp16.onnx",
-      "local_only": true
+      "source_url": "https://github.com/direc477-boop/HyoukanAT/releases/download/litert-npu-models-v1/manga_colorize_litert_npu_w8a8.tflite"
     },
     {
       "path": "detection/litert/panel_detector_fp16.tflite",
       "size_bytes": 4930376,
       "sha256": "0261045eeb252c65151f62c80f0c4b7db6e7447642184a279178b2d70bd99fd4",
-      "source_url": "https://huggingface.co/leoxs22/manga-panel-detector-yolo26n/resolve/40a2854663d537563cfb95c370288a84c6505b9a/manga_panel_detector_fp32.pt",
-      "local_only": true
+      "source_url": "https://github.com/direc477-boop/HyoukanAT/releases/download/litert-npu-models-v1/panel_detector_fp16.tflite"
     },
     {
       "path": "segmentation/litert/bubble_segmenter_fp16.tflite",
       "size_bytes": 5848228,
       "sha256": "2d922f5aabd1bec13d09f7aa6dfbdb661eea8c13e63ef8cf08d12b0e5767343f",
-      "source_url": "https://huggingface.co/huyvux3005/manga109-segmentation-bubble/resolve/f9a4108c4955136a810e5e92207972f3fb3a65fd/best.pt",
-      "local_only": true
+      "source_url": "https://github.com/direc477-boop/HyoukanAT/releases/download/litert-npu-models-v1/bubble_segmenter_fp16.tflite"
     }
   ]
 }

@@ -18,7 +18,7 @@ python3 scripts/fetch_models.py
 - **Default APK build (without Fumeto):** `.\gradlew.bat :app:assemblePreview` excludes `assets/models/fumeto/` automatically; users can download Fumeto on demand inside the app via `FumetoModelDownloader` (with SHA-256 verification).
 - **Bundle Fumeto inside the APK:** pass `-PincludeFumeto=true` to Gradle.
 - **Clean provisioned models:** `python3 scripts/fetch_models.py --clean` removes only files listed in `scripts/models.manifest`.
-- Entries marked `local_only: true` in `scripts/models.manifest` are locally converted/quantized LiteRT or ONNX derivatives staged on the build machine and verified against their pinned SHA-256.
+- All 26 default model entries (including the 4 LiteRT NPU/GPU `.tflite` assets hosted in the [`litert-npu-models-v1`](https://github.com/direc477-boop/HyoukanAT/releases/tag/litert-npu-models-v1) release) are fetched or converted automatically by `scripts/fetch_models.py` with full SHA-256 verification.
 
 ---
 
@@ -45,9 +45,9 @@ python3 scripts/fetch_models.py
 | --- | ---: | --- | --- | --- |
 | `detection/detector-v4-s_int8.onnx` | 11,120,765 | `5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79` | [ogkalu/comic-text-and-bubble-detector](https://huggingface.co/ogkalu/comic-text-and-bubble-detector/resolve/16e8a622f91fabc6b5b65c96d32d1183f8843546/detector-v4-s_int8.onnx) | Apache-2.0 declared upstream. |
 | `detection/manga_panel_detector_int8.onnx` | 2,849,991 | `d7dcc9efbc0908f388697c9f8128374fbde5a2598bd2896ee87473ea4ff9bba7` | [leoxs22/manga-panel-detector-yolo26n](https://huggingface.co/leoxs22/manga-panel-detector-yolo26n/resolve/40a2854663d537563cfb95c370288a84c6505b9a/manga_panel_detector_fp32.pt) (via `convert_panel_detector.py`) | **Treated as AGPL-3.0** (Ultralytics trained YOLO terms; HF card says Apache-2.0). |
-| `detection/litert/panel_detector_fp16.tflite` | 4,930,376 | `0261045eeb252c65151f62c80f0c4b7db6e7447642184a279178b2d70bd99fd4` | Same upstream checkpoint (`local_only` LiteRT FP16 conversion) | **Treated as AGPL-3.0** (same as ONNX derivative). |
+| `detection/litert/panel_detector_fp16.tflite` | 4,930,376 | `0261045eeb252c65151f62c80f0c4b7db6e7447642184a279178b2d70bd99fd4` | [litert-npu-models-v1 release](https://github.com/direc477-boop/HyoukanAT/releases/download/litert-npu-models-v1/panel_detector_fp16.tflite) (from `leoxs22/manga-panel-detector-yolo26n`) | **Treated as AGPL-3.0** (same as ONNX derivative). |
 | `segmentation/manga109_bubble_int8.onnx` | 3,347,784 | `a398f6482cbd9d8b2573763c91fbb858e3d4cd195b2c3be85c85f5802f9ddce9` | [huyvux3005/manga109-segmentation-bubble](https://huggingface.co/huyvux3005/manga109-segmentation-bubble/resolve/f9a4108c4955136a810e5e92207972f3fb3a65fd/best.pt) (via `convert_bubble_segmenter.py`) | **Unresolved:** HF card says Apache-2.0; Ultralytics AGPL-3.0 & Manga109 dataset terms unresolved. |
-| `segmentation/litert/bubble_segmenter_fp16.tflite` | 5,848,228 | `2d922f5aabd1bec13d09f7aa6dfbdb661eea8c13e63ef8cf08d12b0e5767343f` | Same upstream checkpoint (`local_only` LiteRT FP16 conversion) | **Unresolved:** same Ultralytics AGPL-3.0 & Manga109 status. |
+| `segmentation/litert/bubble_segmenter_fp16.tflite` | 5,848,228 | `2d922f5aabd1bec13d09f7aa6dfbdb661eea8c13e63ef8cf08d12b0e5767343f` | [litert-npu-models-v1 release](https://github.com/direc477-boop/HyoukanAT/releases/download/litert-npu-models-v1/bubble_segmenter_fp16.tflite) (from `huyvux3005/manga109-segmentation-bubble`) | **Unresolved:** same Ultralytics AGPL-3.0 & Manga109 status. |
 
 ### 2. Inpainting (2 files)
 
@@ -82,8 +82,8 @@ python3 scripts/fetch_models.py
 | Local path (`app/src/main/assets/models/...`) | Size (bytes) | SHA-256 | Upstream source | License / Status |
 | --- | ---: | --- | --- | --- |
 | `coloring/manga_colorize_int8.onnx` | 31,608,669 | `1b85c65679b0a1f151669808920d667668fb53965e0e77508b0edd04c5b3d2f6` | [Faridzar/manga-colorization-v2-onnx](https://huggingface.co/Faridzar/manga-colorization-v2-onnx/resolve/main/manga-colorize-fp16.onnx) (via `convert_colorizer_int8.py`) | **Unverified checkpoint license.** |
-| `coloring/manga_colorize_litert_w8a8.tflite` | 31,891,552 | `421ed4c88e865df4fa713fb31ad425b238a827f490fc25dc9a64905c24b43dc1` | Same upstream ONNX (`local_only` LiteRT W8A8 quantization) | **Unverified checkpoint license.** |
-| `coloring/manga_colorize_litert_npu_w8a8.tflite` | 32,804,944 | `449d05686c82cfed54fc7254f31b93dac26031eb9a6a197c78178da16c47f7b8` | Same upstream ONNX (`local_only` LiteRT NPU W8A8 512×768) | **Unverified checkpoint license.** |
+| `coloring/manga_colorize_litert_w8a8.tflite` | 31,891,552 | `421ed4c88e865df4fa713fb31ad425b238a827f490fc25dc9a64905c24b43dc1` | [litert-npu-models-v1 release](https://github.com/direc477-boop/HyoukanAT/releases/download/litert-npu-models-v1/manga_colorize_litert_w8a8.tflite) (LiteRT W8A8) | **Unverified checkpoint license.** |
+| `coloring/manga_colorize_litert_npu_w8a8.tflite` | 32,804,944 | `449d05686c82cfed54fc7254f31b93dac26031eb9a6a197c78178da16c47f7b8` | [litert-npu-models-v1 release](https://github.com/direc477-boop/HyoukanAT/releases/download/litert-npu-models-v1/manga_colorize_litert_npu_w8a8.tflite) (LiteRT NPU W8A8 512×768) | **Unverified checkpoint license.** |
 
 ### 5. Optional / On-Demand Translation — Fumeto (4 files, excluded from default APK)
 

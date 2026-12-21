@@ -745,7 +745,7 @@ internal class ReaderTranslationCoordinator(
             }
         } finally {
             withContext(NonCancellable) {
-                store.releasePageStageLease(request.pageKey, origin)
+                store.releasePageStageLease(request.pageKey, origin, lease.token)
             }
             // TachiyomiAT: drop this attempt's stage signal so the pill does not
             // outlive the attempt. Removal only happens when the stored token

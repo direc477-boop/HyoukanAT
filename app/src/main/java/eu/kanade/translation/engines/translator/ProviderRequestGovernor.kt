@@ -410,6 +410,7 @@ class ProviderRequestGovernor(
             finishWait(TranslationTraceOutcome.CANCELLED, e)
             throw e
         } catch (failure: Throwable) {
+            mutex.withLock { removeWaiter(key, waiter) }
             finishWait(TranslationTraceOutcome.FAILURE, failure)
             throw failure
         }
@@ -612,8 +613,13 @@ class ProviderRequestGovernor(
         }
         val backgroundReserveApplies =
             waiter.currentPriority == AdmissionPriority.BACKGROUND && interactiveWaiterWaiting
-        val effectiveRequestsPerMinute =
-            if (backgroundReserveApplies) quota.requestsPerMinute - 1 else quota.requestsPerMinute
+        val starvingSelected = backgroundReserveApplies &&
+            (now - waiter.enqueuedAtEpochMs >= quota.interactiveMaxAgeMs)
+        val effectiveRequestsPerMinute = if (backgroundReserveApplies) {
+            if (starvingSelected) maxOf(1, quota.requestsPerMinute - 1) else quota.requestsPerMinute - 1
+        } else {
+            quota.requestsPerMinute
+        }
         val effectiveTokensPerMinute = if (backgroundReserveApplies) {
             (quota.tokensPerMinute * (1.0 - quota.interactiveTokenReserveFraction)).toLong().coerceAtLeast(0L)
         } else {

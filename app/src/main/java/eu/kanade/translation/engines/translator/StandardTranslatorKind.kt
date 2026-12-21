@@ -43,7 +43,12 @@ enum class StandardTranslatorKind(val label: String) {
             // FAILED page so the user configures the key instead of silently getting the wrong engine.
             val apiKey = pref.translationDeeplApiKey().get()
             require(apiKey.isNotBlank()) { "DeepL API key is required" }
-            DeepLTranslator(fromLang, toLang, apiKey)
+            DeepLTranslator(
+                fromLang = fromLang,
+                toLang = toLang,
+                apiKey = apiKey,
+                glossaryRaw = pref.translationGlossary().get(),
+            )
         }
         FUMETO -> {
             // The bundled model is Japanese→English only; fail fast so a mismatched

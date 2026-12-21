@@ -40,19 +40,10 @@ open class LmStudioTranslator(
     //  structured-analysis endpoint (local server, no auth).
     override fun analysisEndpointUrl(): String = "$normalizedBaseUrl/chat/completions"
 
-    override suspend fun translate(pages: MutableMap<String, PageTranslation>) {
-        val linkedPages = LinkedHashMap(pages)
-        val blockCount = linkedPages.values.sumOf { it.blocks.size }
-        val chunk = TranslationContextChunk(
-            pages = linkedPages,
-            blockCount = blockCount,
-            rollingContext = "",
-            estimatedPromptTokens = 0,
-            maxOutputTokens = maxOutputToken,
-            protocol = ContextualRequestProtocol.LEGACY,
-        )
-        translateContextual(chunk)
-    }
+    override val maxOutputTokensLimit: Int get() = maxOutputToken
+
+    override val chunkPlannerProfile: eu.kanade.translation.engines.translator.contextual.TranslationContextChunkPlanner.Profile
+        get() = eu.kanade.translation.engines.translator.contextual.TranslationContextChunkPlanner.Profile.LM_STUDIO
 
     override suspend fun translateContextualStructured(chunk: TranslationContextChunk): ContextualTranslationBatch {
         if (normalizedBaseUrl.isBlank()) {
@@ -109,6 +100,8 @@ open class LmStudioTranslator(
                     envelopeId = ShortHash.hash(prompt),
                 )
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             logcat { "event=provider_failure backend=lm_studio stage=prompt error=${e::class.java.simpleName}" }
             ""

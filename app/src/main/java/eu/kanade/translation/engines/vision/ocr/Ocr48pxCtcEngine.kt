@@ -2,7 +2,13 @@ package eu.kanade.translation.engines.vision.ocr
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtSession
+import android.content.Context
 import android.graphics.Bitmap
+import com.google.ai.edge.litert.Accelerator
+import com.google.ai.edge.litert.CompiledModel
+import com.google.ai.edge.litert.Environment
+import com.google.ai.edge.litert.TensorBuffer
+import eu.kanade.translation.engines.runtime.onnx.DeviceCapability
 import eu.kanade.translation.engines.runtime.onnx.OnnxRuntimeProvider
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
@@ -15,12 +21,20 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 
+data class Ocr48pxCtcTiming(
+    val preprocessMs: Double,
+    val neuralForwardMs: Double,
+    val ctcDecodeMs: Double,
+    val totalMs: Double,
+)
+
 /**
- * ONNX Runtime recognizer for `manga-image-translator`'s non-autoregressive
- * `ocr_48px_ctc` model (`mit48pxctc_ocr.onnx` + `alphabet-all-v5.txt`).
+ * Recognizer for `manga-image-translator`'s non-autoregressive `ocr_48px_ctc` model
+ * (`mit48pxctc_ocr_int8.onnx` or static-width LiteRT FP16 `.tflite` buckets + `alphabet-all-v5.txt`).
  *
- * Reads horizontal text lines at fixed height 48 px in a single CTC forward
- * pass, eliminating autoregressive repetition loops on CJK/EN manga text.
+ * Reads horizontal text lines at fixed height 48 px in a single CTC forward pass,
+ * eliminating autoregressive repetition loops on CJK/EN manga text.
+ * Supports both ONNX Runtime CPU and LiteRT (NPU → GPU → CPU XNNPACK) backends.
  */
 class Ocr48pxCtcEngine : RoiOcrEngine {
 
@@ -29,10 +43,32 @@ class Ocr48pxCtcEngine : RoiOcrEngine {
     override var executionProviderLabel: String = "uninitialized"
         private set
 
+    var requestedProviderLabel: String = "automatic"
+        private set
+
+    @Volatile
+    var lastTiming: Ocr48pxCtcTiming? = null
+        private set
+
     private var session: OrtSession? = null
     private var inputName: String = "image"
     private var alphabet: List<String> = emptyList()
     private var pixelsScratch = IntArray(0)
+
+    // LiteRT backend state
+    private var liteRtModelFiles: Map<Int, File> = emptyMap()
+    private var liteRtWidthsSorted: List<Int> = emptyList()
+    private var liteRtPreferNpu: Boolean = false
+    private var liteRtPreferGpu: Boolean = true
+    private var liteRtAllowXnnpackFallback: Boolean = true
+    private var liteRtNumThreads: Int = DEFAULT_LITERT_CPU_THREADS
+    private var liteRtFallbackInitializer: (() -> Unit)? = null
+    private var liteRtEnvironment: Environment? = null
+    private val liteRtLock = Any()
+    private val liteRtRunners = LinkedHashMap<Int, Ocr48pxCtcLiteRtRunner>(4, 0.75f, true)
+
+    internal val isLiteRtActive: Boolean
+        get() = liteRtModelFiles.isNotEmpty()
 
     private val inputBufferPool = DirectBufferPool(
         MAX_BATCH_SIZE * 3 * TARGET_HEIGHT * MAX_WIDTH * 4,
@@ -40,6 +76,8 @@ class Ocr48pxCtcEngine : RoiOcrEngine {
     )
 
     fun initialize(modelFile: File, dictionaryFile: File) {
+        closeBackends()
+        requestedProviderLabel = "cpu"
         alphabet = BufferedReader(InputStreamReader(dictionaryFile.inputStream(), Charsets.UTF_8)).use { reader ->
             parseAlphabet(reader.lineSequence())
         }
@@ -74,13 +112,115 @@ class Ocr48pxCtcEngine : RoiOcrEngine {
         }
     }
 
+    /**
+     * Opt-in LiteRT backend for static-width NHWC FP16 FlatBuffers (`mit48pxctc_<W>_fp16.tflite`).
+     * Defaults to CPU XNNPACK (`litert_xnnpack`): on-device SM7435 benchmarks showed
+     * `litert_gpu_delegate` FP16 degrades CJK accuracy and `litert_npu_qualcomm` FP16 is
+     * ~10x slower without static quantization, whereas `litert_xnnpack` preserves ~99% FP32 parity.
+     */
+    fun initializeLiteRt(
+        modelFilesByWidth: Map<Int, File>,
+        dictionaryFile: File,
+        context: Context? = null,
+        preferNpu: Boolean = false,
+        preferGpu: Boolean = false,
+        allowXnnpackFallback: Boolean = true,
+        numThreads: Int = DEFAULT_LITERT_CPU_THREADS,
+        fallbackInitializer: (() -> Unit)? = null,
+    ) {
+        require(modelFilesByWidth.isNotEmpty()) {
+            "LiteRT OCR 48px CTC requires at least one width bucket model"
+        }
+        modelFilesByWidth.forEach { (width, file) ->
+            require(width > 0 && width % 4 == 0) {
+                "LiteRT OCR 48px CTC width bucket must be a positive multiple of 4: $width"
+            }
+            require(file.exists() && file.isFile) {
+                "LiteRT OCR 48px CTC model for width $width does not exist: ${file.absolutePath}"
+            }
+        }
+        require(dictionaryFile.exists() && dictionaryFile.isFile) {
+            "LiteRT OCR 48px CTC dictionary does not exist: ${dictionaryFile.absolutePath}"
+        }
+
+        closeBackends()
+
+        val useNpu = preferNpu && context != null
+        liteRtModelFiles = modelFilesByWidth
+        liteRtWidthsSorted = modelFilesByWidth.keys.sorted()
+        liteRtPreferNpu = useNpu
+        liteRtPreferGpu = preferGpu
+        liteRtAllowXnnpackFallback = allowXnnpackFallback
+        liteRtNumThreads = numThreads
+        liteRtFallbackInitializer = fallbackInitializer
+
+        requestedProviderLabel = when {
+            useNpu -> DeviceCapability.liteRtNpuProviderLabel
+            preferGpu -> "litert_gpu_delegate"
+            else -> "litert_xnnpack"
+        }
+
+        alphabet = BufferedReader(InputStreamReader(dictionaryFile.inputStream(), Charsets.UTF_8)).use { reader ->
+            parseAlphabet(reader.lineSequence())
+        }
+
+        liteRtEnvironment = if (useNpu) {
+            val nativeLibDir = context!!.applicationInfo.nativeLibraryDir
+            Environment.create(
+                context.applicationContext,
+                mapOf(
+                    Environment.Option.DispatchLibraryDir to nativeLibDir,
+                    Environment.Option.CompilerPluginLibraryDir to nativeLibDir,
+                ),
+                true,
+            )
+        } else {
+            Environment.create()
+        }
+        executionProviderLabel = "litert_uninitialized"
+
+        logcat(LogPriority.INFO) {
+            "ocr_48px_ctc LiteRT configured: widths=$liteRtWidthsSorted preferNpu=$useNpu " +
+                "preferGpu=$preferGpu allowXnnpackFallback=$allowXnnpackFallback threads=$numThreads vocab=${alphabet.size}"
+        }
+    }
+
     override suspend fun recognize(crop: Bitmap): String = recognizeWithConf(crop).first
 
     override suspend fun recognizeWithConf(crop: Bitmap): Pair<String, Float> {
-        val activeSession = session ?: return "" to 0f
         if (crop.width <= 0 || crop.height <= 0 || alphabet.isEmpty()) return "" to 0f
 
+        if (liteRtModelFiles.isNotEmpty()) {
+            try {
+                return recognizeWithConfLiteRt(crop)
+            } catch (liteRtError: Throwable) {
+                val fallbackInitializer = synchronized(liteRtLock) {
+                    val fallback = liteRtFallbackInitializer
+                    liteRtFallbackInitializer = null
+                    liteRtModelFiles = emptyMap()
+                    liteRtWidthsSorted = emptyList()
+                    fallback
+                } ?: throw liteRtError
+
+                closeLiteRtRunners()
+                logcat(LogPriority.WARN, liteRtError) {
+                    "LiteRT ocr_48px_ctc failed; switching to ONNX fallback"
+                }
+                try {
+                    fallbackInitializer()
+                } catch (fallbackError: Throwable) {
+                    fallbackError.addSuppressed(liteRtError)
+                    throw fallbackError
+                }
+                return recognizeWithConf(crop)
+            }
+        }
+
+        val activeSession = session ?: return "" to 0f
+        val totalStart = System.nanoTime()
+
         val targetW = computeTargetWidth(crop.width, crop.height)
+        val paddedW = computeOnnxPaddedWidth(targetW)
         val scaled = if (crop.width == targetW && crop.height == TARGET_HEIGHT) {
             crop
         } else {
@@ -89,30 +229,34 @@ class Ocr48pxCtcEngine : RoiOcrEngine {
 
         val floatBuf = inputBufferPool.acquire()
         try {
-            val planeSize = TARGET_HEIGHT * targetW
-            if (pixelsScratch.size < planeSize) {
-                pixelsScratch = IntArray(planeSize)
+            val preStart = System.nanoTime()
+            val cropPlane = TARGET_HEIGHT * targetW
+            if (pixelsScratch.size < cropPlane) {
+                pixelsScratch = IntArray(cropPlane)
             }
             scaled.getPixels(pixelsScratch, 0, targetW, 0, 0, targetW, TARGET_HEIGHT)
             val sharpened = applyMildUnsharpMask(pixelsScratch, targetW, TARGET_HEIGHT)
 
+            val paddedPlane = TARGET_HEIGHT * paddedW
             floatBuf.clear()
-            // NCHW [1, 3, 48, targetW], BGR order, (pixel - 127.5) / 127.5
-            for (i in 0 until planeSize) {
-                val px = sharpened[i]
-                val b = (px and 0xFF)
-                floatBuf.put(i, (b - 127.5f) / 127.5f)
-                val g = (px ushr 8) and 0xFF
-                floatBuf.put(planeSize + i, (g - 127.5f) / 127.5f)
-                val r = (px ushr 16) and 0xFF
-                floatBuf.put(2 * planeSize + i, (r - 127.5f) / 127.5f)
-            }
-            floatBuf.limit(3 * planeSize)
+            packOnnxNchwBgrWithRightPad(
+                sharpenedPixels = sharpened,
+                targetWidth = targetW,
+                paddedWidth = paddedW,
+                height = TARGET_HEIGHT,
+                outNchw = floatBuf,
+                batchBase = 0,
+            )
+            floatBuf.limit(3 * paddedPlane)
             floatBuf.position(0)
+            val preMs = (System.nanoTime() - preStart) / 1_000_000.0
 
-            val shape = longArrayOf(1L, 3L, TARGET_HEIGHT.toLong(), targetW.toLong())
+            val shape = longArrayOf(1L, 3L, TARGET_HEIGHT.toLong(), paddedW.toLong())
             OnnxTensor.createTensor(OnnxRuntimeProvider.environment, floatBuf, shape).use { tensor ->
+                val fwdStart = System.nanoTime()
                 activeSession.run(mapOf(inputName to tensor)).use { results ->
+                    val fwdMs = (System.nanoTime() - fwdStart) / 1_000_000.0
+                    val decStart = System.nanoTime()
                     val logitsTensor = results[0] as? OnnxTensor ?: return "" to 0f
                     val tensorShape = logitsTensor.info.shape
                     if (tensorShape.size < 3) return "" to 0f
@@ -121,7 +265,15 @@ class Ocr48pxCtcEngine : RoiOcrEngine {
                     val outBuf = logitsTensor.floatBuffer
                     val logits = FloatArray(timeSteps * vocabSize)
                     outBuf.get(logits)
-                    return decodeCtcLogits(logits, timeSteps, vocabSize, alphabet)
+                    val decoded = decodeCtcLogits(logits, timeSteps, vocabSize, alphabet)
+                    val decMs = (System.nanoTime() - decStart) / 1_000_000.0
+                    lastTiming = Ocr48pxCtcTiming(
+                        preprocessMs = preMs,
+                        neuralForwardMs = fwdMs,
+                        ctcDecodeMs = decMs,
+                        totalMs = (System.nanoTime() - totalStart) / 1_000_000.0,
+                    )
+                    return decoded
                 }
             }
         } finally {
@@ -132,18 +284,127 @@ class Ocr48pxCtcEngine : RoiOcrEngine {
         }
     }
 
+    private fun recognizeWithConfLiteRt(crop: Bitmap): Pair<String, Float> {
+        val totalStart = System.nanoTime()
+        val rawTargetW = computeTargetWidth(crop.width, crop.height)
+        val bucketW = liteRtWidthBucketFor(rawTargetW, liteRtWidthsSorted)
+        val targetW = min(bucketW, rawTargetW)
+
+        val preStart = System.nanoTime()
+        val scaled = if (crop.width == targetW && crop.height == TARGET_HEIGHT) {
+            crop
+        } else {
+            Bitmap.createScaledBitmap(crop, targetW, TARGET_HEIGHT, true)
+        }
+
+        val sharpened: IntArray
+        try {
+            val cropPlane = TARGET_HEIGHT * targetW
+            if (pixelsScratch.size < cropPlane) {
+                pixelsScratch = IntArray(cropPlane)
+            }
+            scaled.getPixels(pixelsScratch, 0, targetW, 0, 0, targetW, TARGET_HEIGHT)
+            sharpened = applyMildUnsharpMask(pixelsScratch, targetW, TARGET_HEIGHT)
+        } finally {
+            if (scaled !== crop) {
+                scaled.recycle()
+            }
+        }
+
+        val (decoded, preMs, fwdMs, decMs) = synchronized(liteRtLock) {
+            val runner = liteRtRunners[bucketW] ?: run {
+                while (liteRtRunners.size >= MAX_RESIDENT_LITERT_RUNNERS) {
+                    val oldestWidth = liteRtRunners.entries.first().key
+                    liteRtRunners.remove(oldestWidth)?.close()
+                }
+                createLiteRtRunner(bucketW).also { created ->
+                    liteRtRunners[bucketW] = created
+                }
+            }
+
+            preprocessLiteRtNhwcBgr(
+                sharpenedPixels = sharpened,
+                targetWidth = targetW,
+                bucketWidth = bucketW,
+                height = TARGET_HEIGHT,
+                outNhwc = runner.inputFloats,
+            )
+            val preElapsedMs = (System.nanoTime() - preStart) / 1_000_000.0
+
+            val fwdStart = System.nanoTime()
+            val logits = runner.runInference()
+            val fwdElapsedMs = (System.nanoTime() - fwdStart) / 1_000_000.0
+            executionProviderLabel = runner.executionProviderLabel
+
+            val decStart = System.nanoTime()
+            val vocabSize = alphabet.size
+            val totalTimeSteps = if (vocabSize > 0) logits.size / vocabSize else 0
+            val activeTimeSteps = min(totalTimeSteps, max(1, targetW / 4 + 1))
+            val result = decodeCtcLogits(logits, activeTimeSteps, vocabSize, alphabet)
+            val decElapsedMs = (System.nanoTime() - decStart) / 1_000_000.0
+
+            Quad(result, preElapsedMs, fwdElapsedMs, decElapsedMs)
+        }
+
+        lastTiming = Ocr48pxCtcTiming(
+            preprocessMs = preMs,
+            neuralForwardMs = fwdMs,
+            ctcDecodeMs = decMs,
+            totalMs = (System.nanoTime() - totalStart) / 1_000_000.0,
+        )
+        return decoded
+    }
+
+    private fun createLiteRtRunner(widthBucket: Int): Ocr48pxCtcLiteRtRunner {
+        val modelFile = checkNotNull(liteRtModelFiles[widthBucket]) {
+            "No LiteRT OCR 48px CTC model configured for width $widthBucket"
+        }
+        val env = checkNotNull(liteRtEnvironment) {
+            "LiteRT Environment is not initialized"
+        }
+        return Ocr48pxCtcLiteRtRunner(
+            modelFile = modelFile,
+            expectedWidth = widthBucket,
+            preferNpu = liteRtPreferNpu,
+            preferGpu = liteRtPreferGpu,
+            allowXnnpackFallback = liteRtAllowXnnpackFallback,
+            numThreads = liteRtNumThreads,
+            onNpuFallback = { liteRtPreferNpu = false },
+            onGpuFallback = { liteRtPreferGpu = false },
+            env = env,
+        )
+    }
+
     override suspend fun recognizeBatchWithConf(crops: List<Bitmap>): List<Pair<String, Float>> {
-        val activeSession = session ?: return List(crops.size) { "" to 0f }
         if (crops.isEmpty() || alphabet.isEmpty()) return List(crops.size) { "" to 0f }
         if (crops.size == 1) return listOf(recognizeWithConf(crops[0]))
 
+        if (liteRtModelFiles.isNotEmpty()) {
+            val results = MutableList(crops.size) { "" to 0f }
+            val byBucket = LinkedHashMap<Int, MutableList<Pair<Int, Bitmap>>>()
+            for (i in crops.indices) {
+                val crop = crops[i]
+                if (crop.width <= 0 || crop.height <= 0) continue
+                val targetW = computeTargetWidth(crop.width, crop.height)
+                val bucketW = liteRtWidthBucketFor(targetW, liteRtWidthsSorted)
+                byBucket.getOrPut(bucketW) { mutableListOf() }.add(i to crop)
+            }
+            for ((_, items) in byBucket) {
+                for ((origIdx, crop) in items) {
+                    results[origIdx] = recognizeWithConf(crop)
+                }
+            }
+            return results
+        }
+
+        val activeSession = session ?: return List(crops.size) { "" to 0f }
         val results = MutableList(crops.size) { "" to 0f }
         val byBucket = LinkedHashMap<Int, MutableList<Pair<Int, Bitmap>>>()
         for (i in crops.indices) {
             val crop = crops[i]
             if (crop.width <= 0 || crop.height <= 0) continue
             val targetW = computeTargetWidth(crop.width, crop.height)
-            val bucketW = widthBucketFor(targetW)
+            val bucketW = widthBucketFor(computeOnnxPaddedWidth(targetW))
             byBucket.getOrPut(bucketW) { mutableListOf() }.add(i to crop)
         }
 
@@ -227,17 +488,14 @@ class Ocr48pxCtcEngine : RoiOcrEngine {
         return results
     }
 
-    override fun reclaimPooledMemory() {
-        pixelsScratch = IntArray(0)
-        inputBufferPool.clear()
+    private fun closeLiteRtRunners() {
+        synchronized(liteRtLock) {
+            liteRtRunners.values.forEach { runCatching { it.close() } }
+            liteRtRunners.clear()
+        }
     }
 
-    override fun forceReleaseNativeBuffers() {
-        reclaimPooledMemory()
-    }
-
-    override fun close() {
-        reclaimPooledMemory()
+    private fun closeBackends() {
         try {
             session?.close()
         } catch (e: Exception) {
@@ -245,13 +503,40 @@ class Ocr48pxCtcEngine : RoiOcrEngine {
         } finally {
             session = null
         }
+        closeLiteRtRunners()
+        liteRtModelFiles = emptyMap()
+        liteRtWidthsSorted = emptyList()
+        liteRtFallbackInitializer = null
+        runCatching { liteRtEnvironment?.close() }
+        liteRtEnvironment = null
     }
+
+    override fun reclaimPooledMemory() {
+        pixelsScratch = IntArray(0)
+        inputBufferPool.clear()
+        closeLiteRtRunners()
+    }
+
+    override fun forceReleaseNativeBuffers() {
+        reclaimPooledMemory()
+    }
+
+    override fun close() {
+        pixelsScratch = IntArray(0)
+        inputBufferPool.clear()
+        closeBackends()
+    }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
     internal companion object {
         const val TARGET_HEIGHT = 48
         const val MIN_WIDTH = 32
         const val MAX_WIDTH = 1536
         const val MAX_BATCH_SIZE = 4
+        const val ONNX_RIGHT_PAD_PX = 24
+        private const val DEFAULT_LITERT_CPU_THREADS = 4
+        private const val MAX_RESIDENT_LITERT_RUNNERS = 3
 
         private val WIDTH_BUCKETS = intArrayOf(128, 256, 384, 512, 768, 1024, 1536)
         private val SPECIAL_IGNORED_TOKENS = setOf("<UNK>", "<S>", "</S>", "<PAD>", "<BLK>")
@@ -264,6 +549,79 @@ class Ocr48pxCtcEngine : RoiOcrEngine {
                 if (width <= b) return b
             }
             return MAX_WIDTH
+        }
+
+        /**
+         * Adds a right-edge margin (`ONNX_RIGHT_PAD_PX`, multiple of 4, clamped to [MAX_WIDTH])
+         * so the final glyph is never flush against the right tensor border during CTC decoding.
+         */
+        fun computeOnnxPaddedWidth(targetWidth: Int): Int {
+            val padded = ((targetWidth + ONNX_RIGHT_PAD_PX + 3) / 4) * 4
+            return min(MAX_WIDTH, max(MIN_WIDTH, padded))
+        }
+
+        /**
+         * Packs sharpened ARGB pixels into NCHW `[1, 3, height, paddedWidth]` in BGR channel order
+         * normalized to `[-1, 1]`, edge-padding columns `x in targetWidth until paddedWidth`.
+         */
+        fun packOnnxNchwBgrWithRightPad(
+            sharpenedPixels: IntArray,
+            targetWidth: Int,
+            paddedWidth: Int,
+            height: Int,
+            outNchw: java.nio.FloatBuffer,
+            batchBase: Int = 0,
+        ) {
+            val safeTargetW = min(targetWidth, paddedWidth)
+            val planeSize = height * paddedWidth
+            for (y in 0 until height) {
+                val srcRow = y * targetWidth
+                val dstRow = y * paddedWidth
+                val padPx = if (safeTargetW > 0) sharpenedPixels[srcRow + safeTargetW - 1] else 0xFFFFFFFF.toInt()
+                for (x in 0 until paddedWidth) {
+                    val px = if (x < safeTargetW) sharpenedPixels[srcRow + x] else padPx
+                    val dstIdx = dstRow + x
+                    val b = (px and 0xFF)
+                    val g = (px ushr 8) and 0xFF
+                    val r = (px ushr 16) and 0xFF
+                    outNchw.put(batchBase + dstIdx, (b - 127.5f) / 127.5f)
+                    outNchw.put(batchBase + planeSize + dstIdx, (g - 127.5f) / 127.5f)
+                    outNchw.put(batchBase + 2 * planeSize + dstIdx, (r - 127.5f) / 127.5f)
+                }
+            }
+        }
+
+        fun liteRtWidthBucketFor(targetWidth: Int, supportedWidthsSorted: List<Int>): Int {
+            require(supportedWidthsSorted.isNotEmpty()) { "supportedWidthsSorted cannot be empty" }
+            return supportedWidthsSorted.firstOrNull { targetWidth <= it } ?: supportedWidthsSorted.last()
+        }
+
+        /**
+         * Packs sharpened ARGB pixels into NHWC `[1, height, bucketWidth, 3]` in BGR channel order
+         * normalized to `[-1, 1]`, edge-padding columns `x in targetWidth until bucketWidth`.
+         */
+        fun preprocessLiteRtNhwcBgr(
+            sharpenedPixels: IntArray,
+            targetWidth: Int,
+            bucketWidth: Int,
+            height: Int,
+            outNhwc: FloatArray,
+        ) {
+            val safeTargetW = min(targetWidth, bucketWidth)
+            var outIdx = 0
+            for (y in 0 until height) {
+                val srcRow = y * targetWidth
+                val padPx = if (safeTargetW > 0) sharpenedPixels[srcRow + safeTargetW - 1] else 0xFFFFFFFF.toInt()
+                for (x in 0 until bucketWidth) {
+                    val px = if (x < safeTargetW) sharpenedPixels[srcRow + x] else padPx
+                    val b = (px and 0xFF)
+                    val g = (px ushr 8) and 0xFF
+                    val r = (px ushr 16) and 0xFF
+                    outNhwc[outIdx++] = (b - 127.5f) / 127.5f
+                    outNhwc[outIdx++] = (g - 127.5f) / 127.5f
+                    outNhwc[outIdx++] = (r - 127.5f) / 127.5f
+                }
+            }
         }
 
         /**
@@ -356,5 +714,178 @@ class Ocr48pxCtcEngine : RoiOcrEngine {
             val avgConf = if (emittedCount > 0) (confSum / emittedCount).toFloat().coerceIn(0f, 1f) else 0f
             return sb.toString().trim() to avgConf
         }
+    }
+}
+
+private class Ocr48pxCtcLiteRtRunner(
+    private val modelFile: File,
+    private val expectedWidth: Int,
+    private val preferNpu: Boolean,
+    private val preferGpu: Boolean,
+    private val allowXnnpackFallback: Boolean,
+    private val numThreads: Int,
+    private val onNpuFallback: () -> Unit,
+    private val onGpuFallback: () -> Unit,
+    private val env: Environment,
+) : AutoCloseable {
+
+    private var model: CompiledModel? = null
+    private var inputBuffer: TensorBuffer? = null
+    private var outputBuffer: TensorBuffer? = null
+    private var npuActive: Boolean = false
+    private var gpuActive: Boolean = false
+
+    val inputFloats: FloatArray = FloatArray(1 * Ocr48pxCtcEngine.TARGET_HEIGHT * expectedWidth * 3)
+
+    var executionProviderLabel: String = "litert_uninitialized"
+        private set
+
+    init {
+        try {
+            when {
+                preferNpu -> {
+                    try {
+                        initializeNpu()
+                    } catch (failure: Throwable) {
+                        closeModel()
+                        if (!preferGpu && !allowXnnpackFallback) throw failure
+                        onNpuFallback()
+                        logcat(LogPriority.WARN, failure) {
+                            "ocr_48px_ctc LiteRT NPU init failed for width=$expectedWidth; falling back"
+                        }
+                        initGpuOrCpu()
+                    }
+                }
+                preferGpu -> initGpuOrCpu()
+                else -> initializeCpu()
+            }
+        } catch (failure: Throwable) {
+            close()
+            throw failure
+        }
+    }
+
+    private fun initGpuOrCpu() {
+        if (preferGpu) {
+            try {
+                initializeGpu()
+                return
+            } catch (failure: Throwable) {
+                closeModel()
+                if (!allowXnnpackFallback) throw failure
+                onGpuFallback()
+                logcat(LogPriority.WARN, failure) {
+                    "ocr_48px_ctc LiteRT GPU init failed for width=$expectedWidth; falling back to CPU"
+                }
+            }
+        }
+        initializeCpu()
+    }
+
+    fun runInference(): FloatArray {
+        return try {
+            executeOnce()
+        } catch (failure: Throwable) {
+            when {
+                npuActive && preferGpu -> {
+                    logcat(LogPriority.WARN, failure) {
+                        "ocr_48px_ctc LiteRT NPU invoke failed for width=$expectedWidth; retrying with GPU/CPU"
+                    }
+                    onNpuFallback()
+                    closeModel()
+                    initGpuOrCpu()
+                    executeOnce()
+                }
+                (npuActive || gpuActive) && allowXnnpackFallback -> {
+                    logcat(LogPriority.WARN, failure) {
+                        "ocr_48px_ctc LiteRT accelerator invoke failed for width=$expectedWidth; retrying with CPU"
+                    }
+                    if (npuActive) onNpuFallback()
+                    if (gpuActive) onGpuFallback()
+                    closeModel()
+                    initializeCpu()
+                    executeOnce()
+                }
+                else -> throw failure
+            }
+        }
+    }
+
+    private fun executeOnce(): FloatArray {
+        val activeModel = checkNotNull(model) { "LiteRT model is closed" }
+        val inBuf = checkNotNull(inputBuffer) { "LiteRT input buffer is closed" }
+        val outBuf = checkNotNull(outputBuffer) { "LiteRT output buffer is closed" }
+        inBuf.writeFloat(inputFloats)
+        activeModel.run(listOf(inBuf), listOf(outBuf))
+        return outBuf.readFloat()
+    }
+
+    private fun initializeNpu() = bind(
+        options = CompiledModel.Options(Accelerator.NPU),
+        npu = true,
+        gpu = false,
+        provider = DeviceCapability.liteRtNpuProviderLabel,
+    )
+
+    private fun initializeGpu() = bind(
+        options = CompiledModel.Options(Accelerator.GPU),
+        npu = false,
+        gpu = true,
+        provider = "litert_gpu_delegate",
+    )
+
+    private fun initializeCpu() = bind(
+        options = CompiledModel.Options(Accelerator.CPU).apply {
+            cpuOptions = CompiledModel.CpuOptions(numThreads = numThreads)
+        },
+        npu = false,
+        gpu = false,
+        provider = "litert_xnnpack",
+    )
+
+    private fun bind(
+        options: CompiledModel.Options,
+        npu: Boolean,
+        gpu: Boolean,
+        provider: String,
+    ) {
+        val created = CompiledModel.create(modelFile.absolutePath, options, env)
+        var inBuf: TensorBuffer? = null
+        var outBuf: TensorBuffer? = null
+        try {
+            val inputs = created.createInputBuffers()
+            val outputs = created.createOutputBuffers()
+            require(inputs.size == 1 && outputs.size == 1) {
+                "ocr_48px_ctc LiteRT ${modelFile.name} tensor counts drifted: inputs=${inputs.size} outputs=${outputs.size}"
+            }
+            inBuf = inputs[0]
+            outBuf = outputs[0]
+        } catch (failure: Throwable) {
+            runCatching { inBuf?.close() }
+            runCatching { outBuf?.close() }
+            runCatching { created.close() }
+            throw failure
+        }
+        model = created
+        inputBuffer = inBuf
+        outputBuffer = outBuf
+        npuActive = npu
+        gpuActive = gpu
+        executionProviderLabel = provider
+    }
+
+    private fun closeModel() {
+        runCatching { inputBuffer?.close() }
+        runCatching { outputBuffer?.close() }
+        runCatching { model?.close() }
+        inputBuffer = null
+        outputBuffer = null
+        model = null
+        npuActive = false
+        gpuActive = false
+    }
+
+    override fun close() {
+        closeModel()
     }
 }

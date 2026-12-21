@@ -32,6 +32,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.translation.TranslationPreferences
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import java.io.InputStream
 import java.nio.ByteBuffer
 import kotlin.math.max
@@ -277,7 +282,10 @@ internal fun WebGpuViewer.applyAtvibeTranslation(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            logcat(LogPriority.WARN, e) {
+                "WebGpuTranslation overlay render failed"
+            }
         }
     }
 }
@@ -387,6 +395,14 @@ private fun drawAtvibeBlocks(
         }
     }
 
+    val backdrop = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    val freeTextBackdropEnabled: Boolean = runCatching {
+        Injekt.get<TranslationPreferences>()
+            .translationFreeTextBackdrop()
+            .get()
+    }.getOrDefault(false)
     for (layout in layouts) {
         val geometry = layout.maskGeometry
         val componentPath = if (
@@ -400,9 +416,18 @@ private fun drawAtvibeBlocks(
         } else {
             null
         }
-        drawBlockLayout(canvas, layout, componentPath, fill, stroke)
+        drawBlockLayout(canvas, layout, componentPath, fill, stroke, backdrop, freeTextBackdropEnabled)
     }
 }
+
+private val WEBGPU_VERTICAL_PUNCTUATION_MAP = mapOf(
+    'ー' to '︱', '―' to '︱', '─' to '︱', '-' to '︱',
+    '「' to '﹁', '」' to '﹂', '『' to '﹃', '』' to '﹄',
+    '（' to '︵', '）' to '︶', '(' to '︵', ')' to '︶',
+    '【' to '︻', '】' to '︼', '〔' to '︹', '〕' to '︺',
+    '［' to '﹇', '］' to '﹈', '[' to '﹇', ']' to '﹈',
+    '{' to '︷', '}' to '︸', '｛' to '︷', '｝' to '︸',
+)
 
 private fun drawBlockLayout(
     canvas: Canvas,
@@ -410,13 +435,19 @@ private fun drawBlockLayout(
     componentPath: Path?,
     fill: Paint,
     stroke: Paint,
+    backdrop: Paint,
+    freeTextBackdropEnabled: Boolean,
 ) {
     val textColor = layout.block.textColor.toInt()
     val luma = ((textColor shr 16 and 0xFF) * 299 + (textColor shr 8 and 0xFF) * 587 + (textColor and 0xFF) * 114) / 1000
     fill.color = textColor
     fill.textSize = layout.fontSizePx
     stroke.color = if (luma < 128) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
-    stroke.strokeWidth = max(2f, layout.strokeWidth)
+    stroke.strokeWidth = if (layout.fontSizePx < 12f) {
+        minOf(layout.strokeWidth, max(1.2f, layout.fontSizePx * 0.14f))
+    } else {
+        max(2f, layout.strokeWidth)
+    }
     stroke.textSize = layout.fontSizePx
 
     val saved = canvas.save()
@@ -457,9 +488,10 @@ private fun drawBlockLayout(
                     val columnHeight = (end - start) * charStep
                     var y = layout.originY - columnHeight / 2f
                     for (index in start until end) {
+                        val glyph = WEBGPU_VERTICAL_PUNCTUATION_MAP[chars[index]] ?: chars[index]
                         val baseline = y - metrics.ascent
-                        canvas.drawText(chars[index].toString(), columnX, baseline, stroke)
-                        canvas.drawText(chars[index].toString(), columnX, baseline, fill)
+                        canvas.drawText(glyph.toString(), columnX, baseline, stroke)
+                        canvas.drawText(glyph.toString(), columnX, baseline, fill)
                         y += charStep
                     }
                 }
@@ -467,7 +499,32 @@ private fun drawBlockLayout(
         } else {
             val lines = layout.lines
             val fm = fill.fontMetrics
-            var y = layout.originY - lines.size * (fm.descent - fm.ascent) / 2f - fm.ascent
+            val lineHeight = fm.descent - fm.ascent
+            val topY = layout.originY - lines.size * lineHeight / 2f
+            if (freeTextBackdropEnabled && layout.block.label == 2 && lines.isNotEmpty()) {
+                val maxLineW = lines.maxOfOrNull { fill.measureText(it) } ?: 0f
+                if (maxLineW > 0f) {
+                    val boxLeft = when (layout.drawAlign) {
+                        TextAlign.LEFT -> layout.originX
+                        TextAlign.RIGHT -> layout.originX - maxLineW
+                        TextAlign.CENTER -> layout.originX - maxLineW / 2f
+                    }
+                    val padX = max(4f, layout.fontSizePx * 0.25f)
+                    val padY = max(3f, layout.fontSizePx * 0.18f)
+                    val radius = max(4f, layout.fontSizePx * 0.3f)
+                    backdrop.color = if (luma < 128) 0xCCFFFFFF.toInt() else 0xCC141414.toInt()
+                    canvas.drawRoundRect(
+                        boxLeft - padX,
+                        topY - padY,
+                        boxLeft + maxLineW + padX,
+                        topY + lines.size * lineHeight + padY,
+                        radius,
+                        radius,
+                        backdrop,
+                    )
+                }
+            }
+            var y = topY - fm.ascent
             fill.textAlign = when (layout.drawAlign) {
                 TextAlign.LEFT -> Paint.Align.LEFT
                 TextAlign.RIGHT -> Paint.Align.RIGHT
@@ -477,7 +534,7 @@ private fun drawBlockLayout(
             lines.forEach { line ->
                 canvas.drawText(line, layout.originX, y, stroke)
                 canvas.drawText(line, layout.originX, y, fill)
-                y += fm.descent - fm.ascent
+                y += lineHeight
             }
         }
     } finally {

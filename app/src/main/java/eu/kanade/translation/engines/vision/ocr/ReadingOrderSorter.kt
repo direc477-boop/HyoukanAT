@@ -52,9 +52,9 @@ internal object ReadingOrderSorter {
             events.add(floatArrayOf(lo, 1f))
             events.add(floatArrayOf(hi, -1f))
         }
-        events.sortBy { it[0] * 2f - it[1] }
+        events.sortWith(compareBy<FloatArray> { it[0] }.thenByDescending { it[1] })
         var bestStart = Float.NaN
-        var bestWidth = 1f
+        var bestWidth = 0f
         var count = 0
         var prev = Float.NaN
         var bestFound = false

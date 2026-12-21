@@ -78,4 +78,85 @@ class Ocr48pxCtcEngineTest {
         val darkEdgeAfter = sharpened[1 * 4 + 1] and 0xFF
         (darkEdgeAfter < darkEdgeBefore) shouldBe true
     }
+
+    @Test
+    fun `liteRtWidthBucketFor selects smallest bucket covering width and clamps to max`() {
+        val buckets = listOf(192, 384, 768, 1536)
+        Ocr48pxCtcEngine.liteRtWidthBucketFor(32, buckets) shouldBe 192
+        Ocr48pxCtcEngine.liteRtWidthBucketFor(192, buckets) shouldBe 192
+        Ocr48pxCtcEngine.liteRtWidthBucketFor(196, buckets) shouldBe 384
+        Ocr48pxCtcEngine.liteRtWidthBucketFor(768, buckets) shouldBe 768
+        Ocr48pxCtcEngine.liteRtWidthBucketFor(900, buckets) shouldBe 1536
+        Ocr48pxCtcEngine.liteRtWidthBucketFor(2000, buckets) shouldBe 1536
+    }
+
+    @Test
+    fun `preprocessLiteRtNhwcBgr packs BGR normalized floats with right edge padding`() {
+        // 2x1 image: pixel0 = RGB(255, 0, 0), pixel1 = RGB(0, 128, 255)
+        val pixels = intArrayOf(
+            0xFFFF0000.toInt(),
+            0xFF0080FF.toInt(),
+        )
+        val out = FloatArray(1 * 4 * 3)
+        Ocr48pxCtcEngine.preprocessLiteRtNhwcBgr(
+            sharpenedPixels = pixels,
+            targetWidth = 2,
+            bucketWidth = 4,
+            height = 1,
+            outNhwc = out,
+        )
+        // Pixel 0 in BGR: B=0 (-1), G=0 (-1), R=255 (+1)
+        out[0] shouldBe -1.0f
+        out[1] shouldBe -1.0f
+        out[2] shouldBe 1.0f
+        // Pixel 1 in BGR: B=255 (+1), G=128 (~0.0039), R=0 (-1)
+        out[3] shouldBe 1.0f
+        out[5] shouldBe -1.0f
+        // Pixels 2 and 3 repeat pixel 1 (edge padding)
+        out[6] shouldBe out[3]
+        out[7] shouldBe out[4]
+        out[8] shouldBe out[5]
+        out[9] shouldBe out[3]
+        out[10] shouldBe out[4]
+        out[11] shouldBe out[5]
+    }
+
+    @Test
+    fun `computeOnnxPaddedWidth adds right margin rounded to 4 and clamped to MAX_WIDTH`() {
+        Ocr48pxCtcEngine.computeOnnxPaddedWidth(48) shouldBe 72
+        Ocr48pxCtcEngine.computeOnnxPaddedWidth(128) shouldBe 152
+        Ocr48pxCtcEngine.computeOnnxPaddedWidth(1528) shouldBe 1536
+        Ocr48pxCtcEngine.computeOnnxPaddedWidth(1536) shouldBe 1536
+    }
+
+    @Test
+    fun `packOnnxNchwBgrWithRightPad writes BGR planes and repeats right edge pixel`() {
+        val pixels = intArrayOf(
+            0xFFFF0000.toInt(), // RGB(255, 0, 0) -> BGR(-1, -1, +1)
+            0xFF0000FF.toInt(), // RGB(0, 0, 255) -> BGR(+1, -1, -1)
+        )
+        val buf = java.nio.FloatBuffer.allocate(3 * 1 * 4)
+        Ocr48pxCtcEngine.packOnnxNchwBgrWithRightPad(
+            sharpenedPixels = pixels,
+            targetWidth = 2,
+            paddedWidth = 4,
+            height = 1,
+            outNchw = buf,
+        )
+        // B plane: [-1, +1, +1, +1]
+        buf.get(0) shouldBe -1.0f
+        buf.get(1) shouldBe 1.0f
+        buf.get(2) shouldBe 1.0f
+        buf.get(3) shouldBe 1.0f
+        // G plane: [-1, -1, -1, -1]
+        buf.get(4) shouldBe -1.0f
+        buf.get(5) shouldBe -1.0f
+        buf.get(6) shouldBe -1.0f
+        buf.get(7) shouldBe -1.0f
+        // R plane: [+1, -1, -1, -1]
+        buf.get(8) shouldBe 1.0f
+        buf.get(9) shouldBe -1.0f
+        buf.get(10) shouldBe -1.0f
+        buf.get(11) shouldBe -1.0f
+    }
 }

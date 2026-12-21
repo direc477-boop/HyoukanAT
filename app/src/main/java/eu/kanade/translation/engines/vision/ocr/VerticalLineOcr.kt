@@ -239,8 +239,10 @@ internal object VerticalLineOcr {
             val width = bbox[2] - bbox[0]
             val height = bbox[3] - bbox[1]
             if (width < MIN_DET_LINE_PX || height < MIN_DET_LINE_PX) return@mapNotNull null
-            if (width > MAX_COLUMN_WIDTH_PX || height > MAX_COLUMN_HEIGHT_PX) return@mapNotNull null
             val vertical = height > width
+            val maxW = if (vertical) MAX_COLUMN_WIDTH_PX else maxOf(MAX_COLUMN_HEIGHT_PX, (crop.width * 1.05f).toInt())
+            val maxH = if (vertical) maxOf(MAX_COLUMN_HEIGHT_PX, (crop.height * 1.05f).toInt()) else MAX_COLUMN_WIDTH_PX
+            if (width > maxW || height > maxH) return@mapNotNull null
             val sortKey = if (vertical) -(bbox[0] + bbox[2]) / 2 else (bbox[1] + bbox[3]) / 2
             Item(bbox, vertical, sortKey)
         }.sortedBy { it.sortKey }
@@ -439,8 +441,10 @@ internal object VerticalLineOcr {
             // 12px dropped them all and fell through to a whole-crop read that
             // squashed a tall bubble into garbage. 4px only rejects fragments.
             if (w < MIN_DET_LINE_PX || h < MIN_DET_LINE_PX) return@mapNotNull null
-            if (w > MAX_COLUMN_WIDTH_PX || h > MAX_COLUMN_HEIGHT_PX) return@mapNotNull null
             val vertical = h > w
+            val maxW = if (vertical) MAX_COLUMN_WIDTH_PX else maxOf(MAX_COLUMN_HEIGHT_PX, (crop.width * 1.05f).toInt())
+            val maxH = if (vertical) maxOf(MAX_COLUMN_HEIGHT_PX, (crop.height * 1.05f).toInt()) else MAX_COLUMN_WIDTH_PX
+            if (w > maxW || h > maxH) return@mapNotNull null
             // Vertical: sort by x-center DESC (right-to-left). Horizontal: by y ASC.
             val key = if (vertical) -(b[0] + b[2]) / 2 else (b[1] + b[3]) / 2
             Item(b, vertical, key)

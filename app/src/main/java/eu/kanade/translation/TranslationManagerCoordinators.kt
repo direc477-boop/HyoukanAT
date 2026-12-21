@@ -75,6 +75,7 @@ internal class TranslationManagerCoordinators(
         recognitionEngineProvider = { processor.recognitionEngine },
         translatorProvider = { processor.textTranslator },
         prepareEngines = { prepareEngines() },
+        expectedFingerprintsProvider = { processor.currentExpectedFingerprints() },
     )
 
     val batchCoordinator = batchCoordinatorOverride ?: BatchTranslationCoordinator(

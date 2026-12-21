@@ -37,9 +37,78 @@ internal object PageColorDetector {
         val w = bitmap.width
         val h = bitmap.height
         if (w <= 0 || h <= 0) return Result(false, 0f, 0, 0f)
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-        return analyzePixels(pixels, w, h, stride)
+        val step = max(1, stride)
+        val row = IntArray(w)
+        var totalSamples = 0
+        var colorfulCount = 0
+        val hueHist = IntArray(HUE_BINS)
+        var sumSin = 0.0
+        var sumCos = 0.0
+
+        var y = 0
+        while (y < h) {
+            bitmap.getPixels(row, 0, w, 0, y, w, 1)
+            var rowSamples = 0
+            var rowAllGutter = true
+            var rowColorful = 0
+            var x = 0
+            while (x < w) {
+                val argb = row[x]
+                val r = (argb shr 16) and 0xFF
+                val g = (argb shr 8) and 0xFF
+                val b = argb and 0xFF
+                val maxC = max(r, max(g, b))
+                val minC = min(r, min(g, b))
+                val chroma = maxC - minC
+                rowSamples++
+                if (!(chroma <= 4 && (maxC >= 250 || maxC <= 5))) {
+                    rowAllGutter = false
+                }
+                if (chroma >= MIN_CHROMA_255 && maxC > 0) {
+                    val v = maxC / 255f
+                    val s = chroma.toFloat() / maxC.toFloat()
+                    if (s >= MIN_SATURATION && v >= MIN_VALUE) {
+                        rowColorful++
+                        val hueDeg = computeHueDegrees(r, g, b, maxC, chroma)
+                        val bin = ((hueDeg / 30f).toInt()).coerceIn(0, HUE_BINS - 1)
+                        hueHist[bin]++
+                        val rad = Math.toRadians(hueDeg.toDouble())
+                        sumSin += sin(rad)
+                        sumCos += cos(rad)
+                    }
+                }
+                x += step
+            }
+            if (!(rowSamples >= 8 && rowAllGutter)) {
+                totalSamples += rowSamples
+                colorfulCount += rowColorful
+            }
+            y += step
+        }
+
+        if (totalSamples == 0 || colorfulCount == 0) {
+            return Result(false, 0f, 0, 0f)
+        }
+        val colorfulRatio = colorfulCount.toFloat() / totalSamples.toFloat()
+        val binThreshold = max(1, (colorfulCount * 0.02f).toInt())
+        var occupiedBins = 0
+        for (count in hueHist) {
+            if (count >= binThreshold) occupiedBins++
+        }
+        val rLen = sqrt(sumSin * sumSin + sumCos * sumCos) / colorfulCount.toDouble()
+        val stdRad = if (rLen >= 0.999999) 0.0 else sqrt(max(0.0, -2.0 * ln(max(rLen, 1e-12))))
+        val circularStdDeg = Math.toDegrees(stdRad).toFloat()
+
+        val isColored = colorfulRatio >= MIN_COLORFUL_RATIO &&
+            occupiedBins >= MIN_OCCUPIED_HUE_BINS &&
+            circularStdDeg >= MIN_CIRCULAR_HUE_STD_DEG
+
+        return Result(
+            isAlreadyColored = isColored,
+            colorfulRatio = colorfulRatio,
+            occupiedHueBins = occupiedBins,
+            circularHueStdDeg = circularStdDeg,
+        )
     }
 
     /** Pure JVM-testable pixel analyzer. */

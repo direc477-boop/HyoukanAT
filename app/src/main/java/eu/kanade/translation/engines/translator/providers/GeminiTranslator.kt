@@ -61,35 +61,19 @@ open class GeminiTranslator(
     val customAccountingContract: InputAccountingContract? = null,
 ) : AiTranslator() {
 
-    open override val inputAccountingContract: InputAccountingContract?
-        get() = customAccountingContract ?: GeminiInputAccountingContract(modelName)
+    override val maxOutputTokensLimit: Int get() = maxOutputToken
+
+    override val inputAccountingContract: InputAccountingContract?
+        get() = customAccountingContract ?: GeminiInputAccountingContract(cleanModelName)
+
+    private val cleanModelName: String
+        get() = modelName.trim().removePrefix("models/").ifBlank { "gemini-2.5-flash" }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(60, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
-
-    override suspend fun translate(pages: MutableMap<String, PageTranslation>) {
-        val linkedPages = LinkedHashMap(pages)
-        val blockCount = linkedPages.values.sumOf { it.blocks.size }
-        translateContextual(
-            TranslationContextChunk(
-                pages = linkedPages,
-                blockCount = blockCount,
-                rollingContext = "",
-                estimatedPromptTokens = 0,
-                maxOutputTokens = maxOutputToken,
-                protocol = ContextualRequestProtocol.LEGACY,
-            ),
-        )
-    }
-
-    override suspend fun translateContextual(chunk: TranslationContextChunk): ContextualTranslationBatch {
-        val batch = translateContextualStructured(chunk)
-        applyBatchToChunk(chunk, batch)
-        return batch
-    }
 
     override suspend fun translateContextualStructured(
         chunk: TranslationContextChunk,
@@ -216,8 +200,9 @@ open class GeminiTranslator(
 
     private suspend fun post(payload: String, reservedOutputTokens: Int, operation: String): String {
         val finalInputTokens = inputAccountingContract?.countFinalTokens(payload) ?: 0
+        val targetModel = cleanModelName
         val request = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent")
+            .url("https://generativelanguage.googleapis.com/v1beta/models/$targetModel:generateContent")
             .header("x-goog-api-key", apiKey)
             .header("Content-Type", "application/json")
             .post(payload.toRequestBody(JSON_MEDIA_TYPE))
@@ -225,7 +210,7 @@ open class GeminiTranslator(
         val metadata = ProviderRequestMetadata(
             key = ProviderRequestKey(
                 backend = "gemini",
-                model = modelName,
+                model = targetModel,
                 credentialScope = ShortHash.hash(apiKey).ifEmpty { null },
             ),
             estimatedInputTokens = finalInputTokens,
@@ -337,7 +322,7 @@ internal object GeminiRequestPayload {
     }
 
     private fun thinkingConfig(modelName: String, mode: GeminiThinkingMode): JsonObject? {
-        val normalized = modelName.lowercase()
+        val normalized = modelName.trim().removePrefix("models/").lowercase()
         return when {
             mode == GeminiThinkingMode.AUTO -> null
             normalized.startsWith("gemini-3") && mode == GeminiThinkingMode.LOW ->

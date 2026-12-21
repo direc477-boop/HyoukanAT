@@ -9,7 +9,10 @@ import eu.kanade.translation.engines.runtime.onnx.OnnxRuntimeProvider
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
-import java.nio.FloatBuffer
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * On-device FFDNet denoising engine for pre-colorization screentone removal.
@@ -59,6 +62,33 @@ internal class FfdnetDenoiserEngine(
         val width = source.width
         val height = source.height
         require(width > 0 && height > 0) { "invalid source bitmap dimensions: ${width}x$height" }
+
+        val maxPixels = 2_500_000L
+        val pixelCount = width.toLong() * height.toLong()
+        if (pixelCount > maxPixels) {
+            val scale = sqrt(maxPixels.toDouble() / pixelCount.toDouble())
+            val workW = (width * scale).roundToInt().coerceAtLeast(2)
+            val workH = (height * scale).roundToInt().coerceAtLeast(2)
+            val scaled = Bitmap.createScaledBitmap(source, workW, workH, true)
+            val scaledGray = try {
+                val scaledPixels = IntArray(workW * workH)
+                scaled.getPixels(scaledPixels, 0, workW, 0, 0, workW, workH)
+                denoisePixels(active, scaledPixels, workW, workH)
+            } finally {
+                if (scaled !== source && !scaled.isRecycled) scaled.recycle()
+            }
+            val out = ByteArray(width * height)
+            for (y in 0 until height) {
+                val sy = (y.toLong() * workH / height).toInt().coerceIn(0, workH - 1)
+                val srcRow = sy * workW
+                val dstRow = y * width
+                for (x in 0 until width) {
+                    val sx = (x.toLong() * workW / width).toInt().coerceIn(0, workW - 1)
+                    out[dstRow + x] = scaledGray[srcRow + sx]
+                }
+            }
+            return out
+        }
 
         val pixels = IntArray(width * height)
         source.getPixels(pixels, 0, width, 0, 0, width, height)
@@ -160,9 +190,16 @@ internal class FfdnetDenoiserEngine(
 
         override fun run(input: FloatArray, evenHeight: Int, evenWidth: Int): FloatArray {
             val shape = longArrayOf(1L, 3L, evenHeight.toLong(), evenWidth.toLong())
+            val directInput = ByteBuffer.allocateDirect(input.size * 4)
+                .order(ByteOrder.nativeOrder())
+                .asFloatBuffer()
+                .apply {
+                    put(input)
+                    flip()
+                }
             val tensor = OnnxTensor.createTensor(
                 OnnxRuntimeProvider.environment,
-                FloatBuffer.wrap(input),
+                directInput,
                 shape,
             )
             val results = try {

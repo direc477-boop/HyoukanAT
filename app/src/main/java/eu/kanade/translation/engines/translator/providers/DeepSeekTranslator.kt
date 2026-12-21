@@ -39,19 +39,7 @@ open class DeepSeekTranslator(
     override fun analysisEndpointUrl(): String = "https://api.deepseek.com/chat/completions"
     override fun analysisHeaders(): Map<String, String> = mapOf("Authorization" to "Bearer $apiKey")
 
-    override suspend fun translate(pages: MutableMap<String, PageTranslation>) {
-        val linkedPages = LinkedHashMap(pages)
-        val blockCount = linkedPages.values.sumOf { it.blocks.size }
-        val chunk = TranslationContextChunk(
-            pages = linkedPages,
-            blockCount = blockCount,
-            rollingContext = "",
-            estimatedPromptTokens = 0,
-            maxOutputTokens = maxOutputToken,
-            protocol = ContextualRequestProtocol.LEGACY,
-        )
-        translateContextual(chunk)
-    }
+    override val maxOutputTokensLimit: Int get() = maxOutputToken
 
     override suspend fun translateContextualStructured(chunk: TranslationContextChunk): ContextualTranslationBatch {
         if (apiKey.isBlank()) {
@@ -105,6 +93,8 @@ open class DeepSeekTranslator(
                     envelopeId = ShortHash.hash(prompt),
                 )
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             logcat { "event=provider_failure backend=deepseek stage=prompt error=${e::class.java.simpleName}" }
             ""

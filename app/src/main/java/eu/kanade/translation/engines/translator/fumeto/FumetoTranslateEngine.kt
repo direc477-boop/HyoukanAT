@@ -44,11 +44,22 @@ class FumetoTranslateEngine : TextTranslator {
 
     private val initMutex = Mutex()
     private val decodeMutex = Mutex()
+    private val sessionLock = Any()
+    private var activeRuns = 0
+    private var pendingClose = false
 
     private var encoderSession: OrtSession? = null
     private var decoderSession: OrtSession? = null
     private var tokenizer: UnigramTokenizer? = null
     private var spmDecoder: SentencePieceDecoder? = null
+
+    // Reusable direct ByteBuffers avoid ORT #16937 heap-buffer leaks and per-step churn.
+    private var reusableInputIdsBuf: ByteBuffer? = null
+    private var reusableAttentionMaskBuf: ByteBuffer? = null
+    private var reusableTokenBuf: ByteBuffer? = null
+    private var reusablePosBuf: ByteBuffer? = null
+    private var reusableRelBuf: ByteBuffer? = null
+    private val reusableSelfBuffers = arrayOfNulls<ByteBuffer>(DECODER_LAYERS * 2)
 
     override suspend fun translate(pages: MutableMap<String, PageTranslation>) {
         // Strict no-fallback like the other standard engines: a closed engine is
@@ -56,9 +67,25 @@ class FumetoTranslateEngine : TextTranslator {
         if (closed) throw IllegalStateException("FumetoTranslate translator was closed/unavailable")
         ensureInitialized()
         decodeMutex.withLock {
-            for ((_, page) in pages) {
-                currentCoroutineContext().ensureActive()
-                translatePageBlocks(page)
+            synchronized(sessionLock) {
+                if (closed || encoderSession == null || decoderSession == null) {
+                    throw IllegalStateException("FumetoTranslate translator was closed/unavailable")
+                }
+                activeRuns++
+            }
+            try {
+                for ((_, page) in pages) {
+                    currentCoroutineContext().ensureActive()
+                    translatePageBlocks(page)
+                }
+            } finally {
+                synchronized(sessionLock) {
+                    activeRuns--
+                    if (activeRuns == 0 && pendingClose) {
+                        pendingClose = false
+                        closeSessionsLocked()
+                    }
+                }
             }
         }
     }
@@ -88,27 +115,37 @@ class FumetoTranslateEngine : TextTranslator {
         val decoderOpts = OnnxRuntimeProvider.createSessionOptions(useAccelerator = false) {
             it.setIntraOpNumThreads(THREAD_COUNT)
         }
+        val createdEncoder: OrtSession
+        val createdDecoder: OrtSession
         try {
-            encoderSession = OnnxRuntimeProvider.environment.createSession(
+            createdEncoder = OnnxRuntimeProvider.environment.createSession(
                 paths.encoderModel.absolutePath,
                 encoderOpts,
             )
-            decoderSession = OnnxRuntimeProvider.environment.createSession(
-                paths.decoderModel.absolutePath,
-                decoderOpts,
-            )
-        } catch (failure: Exception) {
-            encoderSession?.close()
-            decoderSession?.close()
-            encoderSession = null
-            decoderSession = null
-            throw failure
+            createdDecoder = try {
+                OnnxRuntimeProvider.environment.createSession(
+                    paths.decoderModel.absolutePath,
+                    decoderOpts,
+                )
+            } catch (failure: Exception) {
+                runCatching { createdEncoder.close() }
+                throw failure
+            }
         } finally {
             encoderOpts.close()
             decoderOpts.close()
         }
-        tokenizer = loadedTokenizer
-        spmDecoder = loadedSpm
+        synchronized(sessionLock) {
+            if (closed) {
+                runCatching { createdEncoder.close() }
+                runCatching { createdDecoder.close() }
+                throw IllegalStateException("FumetoTranslate closed during initialization")
+            }
+            encoderSession = createdEncoder
+            decoderSession = createdDecoder
+            tokenizer = loadedTokenizer
+            spmDecoder = loadedSpm
+        }
         logcat(LogPriority.INFO) {
             val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000.0
             "FumetoTranslate ready in ${elapsedMs}ms (cpu, int8, threads=$THREAD_COUNT); " +
@@ -199,11 +236,14 @@ class FumetoTranslateEngine : TextTranslator {
         var attentionMask: OnnxTensor? = null
         var encoderResult: OrtSession.Result? = null
         try {
-            inputIds = longTensor(source, longArrayOf(1L, sourceLength.toLong()))
-            attentionMask = longTensor(
-                LongArray(sourceLength) { 1L },
-                longArrayOf(1L, sourceLength.toLong()),
-            )
+            val inputIdsBuf = ensureLongBuffer(reusableInputIdsBuf, sourceLength) { reusableInputIdsBuf = it }
+            for (i in 0 until sourceLength) inputIdsBuf.put(i, source[i])
+            inputIdsBuf.position(0).limit(sourceLength)
+            val maskBuf = ensureLongBuffer(reusableAttentionMaskBuf, sourceLength) { reusableAttentionMaskBuf = it }
+            for (i in 0 until sourceLength) maskBuf.put(i, 1L)
+            maskBuf.position(0).limit(sourceLength)
+            inputIds = longTensor(inputIdsBuf, longArrayOf(1L, sourceLength.toLong()))
+            attentionMask = longTensor(maskBuf, longArrayOf(1L, sourceLength.toLong()))
             encoderResult = encoder.run(
                 mapOf(
                     "input_ids" to inputIds,
@@ -273,19 +313,22 @@ class FumetoTranslateEngine : TextTranslator {
                 cursor += lineBeams[lineIndex].size
             }
 
-            val tokenBuffer = directLongBuffer(rows)
+            val tokenBuffer = ensureLongBuffer(reusableTokenBuf, rows) { reusableTokenBuf = it }
             for (row in 0 until rows) {
                 val lineIndex = rowLines[row]
                 val beam = lineBeams[lineIndex][row - rowOffsetOfLine.getValue(lineIndex)]
                 tokenBuffer.put(row, beam.seq.lastOrNull()?.toLong() ?: BOS_ID.toLong())
             }
-            val posBuffer = directLongBuffer(1)
+            tokenBuffer.position(0).limit(rows)
+            val posBuffer = ensureLongBuffer(reusablePosBuf, 1) { reusablePosBuf = it }
             posBuffer.put(0, step.toLong())
-            val relBuffer = directLongBuffer(rows * sourceLength)
+            posBuffer.position(0).limit(1)
+            val relBuffer = ensureLongBuffer(reusableRelBuf, rows * sourceLength) { reusableRelBuf = it }
             for (row in 0 until rows) {
                 val relRow = relRows[rowLines[row]]
                 for (k in 0 until sourceLength) relBuffer.put(row * sourceLength + k, relRow[k].toLong())
             }
+            relBuffer.position(0).limit(rows * sourceLength)
 
             val tokenTensor = longTensor(tokenBuffer, longArrayOf(rows.toLong(), 1L))
             val posTensor = longTensor(posBuffer, longArrayOf(1L))
@@ -430,31 +473,79 @@ class FumetoTranslateEngine : TextTranslator {
         pastLength: Int,
     ): OnnxTensor {
         val shape = longArrayOf(rows.toLong(), HEADS.toLong(), pastLength.toLong(), HEAD_DIM.toLong())
-        val buffer = pasts?.get(index)?.let { FloatBuffer.wrap(it) } ?: emptyFloatBuffer()
+        val data = pasts?.get(index)
+        val buffer = if (data != null && data.isNotEmpty()) {
+            ensureFloatBuffer(index, data.size).apply {
+                clear()
+                put(data)
+                flip()
+            }
+        } else {
+            emptyFloatBuffer()
+        }
         return OnnxTensor.createTensor(OnnxRuntimeProvider.environment, buffer, shape)
     }
-
-    private fun longTensor(data: LongArray, shape: LongArray): OnnxTensor =
-        OnnxTensor.createTensor(OnnxRuntimeProvider.environment, LongBuffer.wrap(data), shape)
 
     private fun longTensor(buffer: LongBuffer, shape: LongArray): OnnxTensor =
         OnnxTensor.createTensor(OnnxRuntimeProvider.environment, buffer, shape)
 
-    private fun directLongBuffer(size: Int): LongBuffer =
-        ByteBuffer.allocateDirect(size * 8).order(ByteOrder.nativeOrder()).asLongBuffer()
+    private inline fun ensureLongBuffer(
+        existing: ByteBuffer?,
+        elementCount: Int,
+        store: (ByteBuffer) -> Unit,
+    ): LongBuffer {
+        val neededBytes = maxOf(8, elementCount * 8)
+        val raw = if (existing != null && existing.capacity() >= neededBytes) {
+            existing
+        } else {
+            ByteBuffer.allocateDirect(neededBytes).order(ByteOrder.nativeOrder()).also(store)
+        }
+        raw.clear()
+        return raw.asLongBuffer()
+    }
+
+    private fun ensureFloatBuffer(slotIndex: Int, elementCount: Int): FloatBuffer {
+        val neededBytes = maxOf(4, elementCount * 4)
+        val existing = reusableSelfBuffers[slotIndex]
+        val raw = if (existing != null && existing.capacity() >= neededBytes) {
+            existing
+        } else {
+            ByteBuffer.allocateDirect(neededBytes).order(ByteOrder.nativeOrder()).also {
+                reusableSelfBuffers[slotIndex] = it
+            }
+        }
+        raw.clear()
+        return raw.asFloatBuffer()
+    }
 
     private fun emptyFloatBuffer(): FloatBuffer =
         ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder()).asFloatBuffer()
 
-    override fun close() {
-        if (closed) return
-        closed = true
-        encoderSession?.close()
-        decoderSession?.close()
+    private fun closeSessionsLocked() {
+        runCatching { encoderSession?.close() }
+        runCatching { decoderSession?.close() }
         encoderSession = null
         decoderSession = null
         tokenizer = null
         spmDecoder = null
+        reusableInputIdsBuf = null
+        reusableAttentionMaskBuf = null
+        reusableTokenBuf = null
+        reusablePosBuf = null
+        reusableRelBuf = null
+        reusableSelfBuffers.fill(null)
+    }
+
+    override fun close() {
+        synchronized(sessionLock) {
+            if (closed) return
+            closed = true
+            if (activeRuns == 0) {
+                closeSessionsLocked()
+            } else {
+                pendingClose = true
+            }
+        }
     }
 
     private companion object {

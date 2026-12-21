@@ -61,6 +61,11 @@ class NativeRunQuarantine(
         }
     }
 
+    /** Suspends until no native invocation owns the lane, then runs [block] exclusively. */
+    suspend fun <T> runExclusive(block: suspend () -> T): T = admission.withLock {
+        block()
+    }
+
     suspend fun <T> run(
         chapter: String,
         pageKey: String,

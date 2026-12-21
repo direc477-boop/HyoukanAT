@@ -521,7 +521,7 @@ internal class PaddlePageOcrCoordinator(
             regionIndex = regionIndex,
             bbox = bbox.copyOf(),
             initialPlan = plan,
-            needsUnpaddedReread = false,
+            needsUnpaddedReread = isVerticalLanguage && (isVerticalBubble || boxHeight > boxWidth),
             rotatedForOcr = isVerticalBubble,
         )
     }

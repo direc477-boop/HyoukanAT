@@ -37,6 +37,7 @@ class DeepLTranslator(
     override val toLang: TextTranslatorLanguage,
     private val apiKey: String,
     private val requestGovernor: ProviderRequestGovernor = SharedProviderRequestGovernor.instance,
+    private val glossaryRaw: String = "",
 ) : BaseTranslator() {
 
     private val okHttpClient = OkHttpClient.Builder()
@@ -59,9 +60,15 @@ class DeepLTranslator(
         if (flatBlocks.isEmpty()) return
 
         val formBuilder = FormBody.Builder()
-            .add("source_lang", fromLang.code.uppercase())
-            .add("target_lang", toLang.code.uppercase())
-        flatBlocks.forEach { formBuilder.add("text", it.text) }
+            .add("source_lang", fromLang.code.substringBefore('-').uppercase())
+            .add("target_lang", toDeepLTargetLang(toLang))
+        flatBlocks.forEach { block ->
+            val prepared = TranslationGlossary.applyPreTranslation(
+                OcrArtifactSanitizer.sanitize(block.text),
+                glossaryRaw,
+            )
+            formBuilder.add("text", prepared)
+        }
 
         val request = Request.Builder()
             .url(DeepLApi.translateUrl(apiKey))
@@ -153,10 +160,35 @@ class DeepLTranslator(
 
         // Never fall back to source text on a blank line: an empty translation lets the
         // validation gate mark the block/page PARTIAL/FAILED instead of passing OCR as a translation.
+        var appliedCount = 0
         flatBlocks.forEachIndexed { index, block ->
-            val translated = translations.optJSONObject(index)?.optString("text").orEmpty()
-            if (translated.isNotBlank()) block.translation = translated
+            val rawTranslated = translations.optJSONObject(index)?.optString("text").orEmpty()
+            val sanitized = OcrArtifactSanitizer.sanitize(rawTranslated)
+            val translated = TranslationGlossary.applyPostTranslation(sanitized, glossaryRaw)
+            if (translated.isNotBlank()) {
+                block.translation = translated
+                appliedCount++
+            }
         }
+        if (appliedCount == 0 && flatBlocks.isNotEmpty()) {
+            throw ProviderFailureException(
+                ProviderFailure(
+                    kind = ProviderFailureKind.PROTOCOL,
+                    retryability = ProviderFailureRetryability.TERMINAL,
+                    statusCode = response.code,
+                    safeSummary = "DeepL returned blank translations for all blocks",
+                ),
+            )
+        }
+    }
+
+    private fun toDeepLTargetLang(lang: TextTranslatorLanguage): String = when (lang) {
+        TextTranslatorLanguage.CHINESESIM -> "ZH-HANS"
+        TextTranslatorLanguage.CHINESETRAD -> "ZH-HANT"
+        TextTranslatorLanguage.ENGLISH -> "EN-US"
+        TextTranslatorLanguage.PORTUGUESE -> "PT-BR"
+        TextTranslatorLanguage.NORWEGIAN -> "NB"
+        else -> lang.code.substringBefore('-').uppercase()
     }
 
     override fun close() {

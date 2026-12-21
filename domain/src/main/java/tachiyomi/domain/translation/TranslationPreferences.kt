@@ -208,7 +208,7 @@ class TranslationPreferences(
     fun translationAiBaseUrlLmStudio() =
         preferenceStore.getString("translation_ai_base_url_lmstudio", "")
 
-    fun translationAiModelGemini() = preferenceStore.getString("translation_ai_model_gemini", "gemini-1.5-pro")
+    fun translationAiModelGemini() = preferenceStore.getString("translation_ai_model_gemini", "gemini-2.5-flash")
     fun translationAiModelOpenrouter() = preferenceStore.getString("translation_ai_model_openrouter", "")
     fun translationAiModelDeepseek() = preferenceStore.getString("translation_ai_model_deepseek", "deepseek-chat")
     fun translationAiModelLmStudio() = preferenceStore.getString("translation_ai_model_lmstudio", "")
@@ -269,7 +269,7 @@ class TranslationPreferences(
      */
     fun translationReadingOrder() = preferenceStore.getEnum(
         "translation_reading_order",
-        TranslationReadingOrder.RTL_MANGA,
+        TranslationReadingOrder.AUTO,
     )
 
     /**

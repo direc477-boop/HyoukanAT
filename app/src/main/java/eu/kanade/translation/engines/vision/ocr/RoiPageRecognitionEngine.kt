@@ -503,8 +503,37 @@ class RoiPageRecognitionEngine(
                     }
                     OcrModel.MLKIT -> MlKitRoiOcrEngine(language)
                     OcrModel.OCR_48PX_CTC -> Ocr48pxCtcEngine().also { engine ->
-                        val ctcPaths = modelStore.ensureOcr48pxCtc()
-                        engine.initialize(ctcPaths.recognitionModel, ctcPaths.dictionary)
+                        var liteRtInitialized = false
+                        if (modelStore.ocr48pxCtcLiteRtAssetsAvailable()) {
+                            try {
+                                val liteRtPaths = modelStore.ensureOcr48pxCtcLiteRt()
+                                engine.initializeLiteRt(
+                                    modelFilesByWidth = liteRtPaths.recognitionModelsByWidth,
+                                    dictionaryFile = liteRtPaths.dictionary,
+                                    context = context,
+                                    // Use LiteRT FP16 CPU (XNNPACK): SM7435 benchmarks showed
+                                    // GPU FP16 degrades CJK text and NPU FP16 is ~10x slower
+                                    // without static quantization, while XNNPACK preserves ~99% FP32 parity.
+                                    preferNpu = false,
+                                    preferGpu = false,
+                                    allowXnnpackFallback = true,
+                                    numThreads = 4,
+                                    fallbackInitializer = {
+                                        val ctcPaths = modelStore.ensureOcr48pxCtc()
+                                        engine.initialize(ctcPaths.recognitionModel, ctcPaths.dictionary)
+                                    },
+                                )
+                                liteRtInitialized = true
+                            } catch (e: Exception) {
+                                logcat(LogPriority.WARN, e) {
+                                    "LiteRT init: OCR 48px CTC failed; falling back to ONNX CPU"
+                                }
+                            }
+                        }
+                        if (!liteRtInitialized) {
+                            val ctcPaths = modelStore.ensureOcr48pxCtc()
+                            engine.initialize(ctcPaths.recognitionModel, ctcPaths.dictionary)
+                        }
                     }
                 }
                 // Load PaddleOCR-v6 det for the neural INPAINTER (free-text erase mask)
@@ -747,11 +776,21 @@ class RoiPageRecognitionEngine(
                     emptyList()
                 }
                 segmentMs = (System.nanoTime() - segmentStart) / 1_000_000.0
+                val isTallStrip = WebtoonSlidingDetector.isTallImage(bitmap.width, bitmap.height)
+                val effectiveRtlPreview = resolveReadingOrderRtl()
                 val fusionPaddleLines = paddleDet?.let { det ->
-                    runCatching { det.detectLines(bitmap) }.getOrDefault(emptyList())
+                    runCatching {
+                        WebtoonSlidingDetector.detectTextLinesSliding(bitmap) { crop ->
+                            det.detectLines(crop)
+                        }
+                    }.getOrDefault(emptyList())
                 }.orEmpty()
-                val detectedPanels = panelDetector?.let { pd ->
-                    runCatching { pd.detect(bitmap) }.getOrNull()
+                val detectedPanels = if (isTallStrip || !effectiveRtlPreview) {
+                    null
+                } else {
+                    panelDetector?.let { pd ->
+                        runCatching { pd.detect(bitmap) }.getOrNull()
+                    }
                 }
                 preDetectedPanels = detectedPanels
                 val fusedDetections = DetectionFusion.fuse(
@@ -845,22 +884,27 @@ class RoiPageRecognitionEngine(
                 }
                 if (!engine.prefersHorizontalText) {
                     if (closed) throw IllegalStateException("ONNX recognition engine closed before batch OCR")
+                    val useMangaOcrHybrid = engine is MangaOcrEngine && language == TextRecognizerLanguage.JAPANESE
+                    val fallbackCoordinator = if (useMangaOcrHybrid) ensureHybridPaddleFallback() else null
                     val preRoutedToPaddle = mutableListOf<Int>()
-                    val mangaOcrIndices = mutableListOf<Int>()
+                    val primaryBatchIndices = mutableListOf<Int>()
                     for (i in filteredDetections.indices) {
                         val det = filteredDetections[i]
                         val boxW = (det.bbox[2] - det.bbox[0]).toFloat()
                         val boxH = (det.bbox[3] - det.bbox[1]).toFloat()
-                        if (MangaOcrHallucinationDetector.shouldPreferPaddleForRegion(boxW, boxH, det.label)) {
+                        if (useMangaOcrHybrid &&
+                            fallbackCoordinator != null &&
+                            MangaOcrHallucinationDetector.shouldPreferPaddleForRegion(boxW, boxH, det.label)
+                        ) {
                             preRoutedToPaddle.add(i)
                         } else {
-                            mangaOcrIndices.add(i)
+                            primaryBatchIndices.add(i)
                         }
                     }
 
                     val rawTextsByIndex = MutableList(filteredDetections.size) { "" }
-                    if (mangaOcrIndices.isNotEmpty()) {
-                        val crops = mangaOcrIndices.map { idx ->
+                    if (primaryBatchIndices.isNotEmpty()) {
+                        val crops = primaryBatchIndices.map { idx ->
                             val detection = filteredDetections[idx]
                             cropBitmap(bitmap, detection.bbox[0], detection.bbox[1], detection.bbox[2], detection.bbox[3])
                         }
@@ -872,17 +916,20 @@ class RoiPageRecognitionEngine(
                         } finally {
                             crops.forEach { it.recycle() }
                         }
-                        mangaOcrIndices.forEachIndexed { batchIdx, origIdx ->
+                        primaryBatchIndices.forEachIndexed { batchIdx, origIdx ->
                             rawTextsByIndex[origIdx] = batchResults.getOrNull(batchIdx)?.first ?: ""
                         }
                     }
 
-                    val hallucinatedIndices = mangaOcrIndices.filter { idx ->
-                        MangaOcrHallucinationDetector.isLikelyHallucination(rawTextsByIndex[idx])
+                    val hallucinatedIndices = if (useMangaOcrHybrid) {
+                        primaryBatchIndices.filter { idx ->
+                            MangaOcrHallucinationDetector.isLikelyHallucination(rawTextsByIndex[idx])
+                        }
+                    } else {
+                        emptyList()
                     }
                     val fallbackIndices = preRoutedToPaddle + hallucinatedIndices
                     if (fallbackIndices.isNotEmpty()) {
-                        val fallbackCoordinator = ensureHybridPaddleFallback()
                         if (fallbackCoordinator != null && !closed) {
                             val fallbackDetections = fallbackIndices.map { filteredDetections[it] }
                             val traceIdentity = TranslationTrace.currentRun()?.identity
@@ -918,6 +965,17 @@ class RoiPageRecognitionEngine(
                                 val replacement = fallbackResults.getOrNull(localIdx)?.text.orEmpty()
                                 if (replacement.isNotBlank()) {
                                     rawTextsByIndex[origIdx] = replacement
+                                } else if (origIdx in preRoutedToPaddle && !closed) {
+                                    // If Paddle returned blank for a pre-routed box, retry the primary engine.
+                                    val det = filteredDetections[origIdx]
+                                    val retryCrop = cropBitmap(bitmap, det.bbox[0], det.bbox[1], det.bbox[2], det.bbox[3])
+                                    try {
+                                        rawTextsByIndex[origIdx] = engine.recognizeWithConf(retryCrop).first
+                                    } catch (_: Exception) {
+                                        rawTextsByIndex[origIdx] = ""
+                                    } finally {
+                                        retryCrop.recycle()
+                                    }
                                 } else if (origIdx in hallucinatedIndices) {
                                     rawTextsByIndex[origIdx] = ""
                                 }
@@ -986,9 +1044,7 @@ class RoiPageRecognitionEngine(
                                     strokeColor = renderColors.second,
                                     strokeWidth = renderColors.third,
                                     direction = direction,
-                                    segmentationMask = bubbleMasks.firstOrNull { rle ->
-                                        rle.overlapPixels(centerX.toInt(), centerY.toInt(), centerX.toInt() + 1, centerY.toInt() + 1) > 0
-                                    },
+                                    segmentationMask = selectBestBubbleMask(bbox, bubbleMasks),
                                 ),
                             ),
                         )
@@ -1332,12 +1388,27 @@ class RoiPageRecognitionEngine(
                     strokeColor = renderColors.second,
                     strokeWidth = renderColors.third,
                     direction = direction,
-                    segmentationMask = bubbleMasks.firstOrNull { rle ->
-                        rle.overlapPixels(centerX.toInt(), centerY.toInt(), centerX.toInt() + 1, centerY.toInt() + 1) > 0
-                    },
+                    segmentationMask = selectBestBubbleMask(bbox, bubbleMasks),
                 ),
             ),
         )
+    }
+
+    private fun selectBestBubbleMask(
+        bbox: IntArray,
+        bubbleMasks: List<eu.kanade.translation.model.BubbleMaskRle>,
+    ): eu.kanade.translation.model.BubbleMaskRle? {
+        if (bubbleMasks.isEmpty() || bbox.size < 4) return null
+        var best: eu.kanade.translation.model.BubbleMaskRle? = null
+        var bestOverlap = 0
+        for (rle in bubbleMasks) {
+            val overlap = rle.overlapPixels(bbox[0], bbox[1], bbox[2], bbox[3])
+            if (overlap > bestOverlap) {
+                bestOverlap = overlap
+                best = rle
+            }
+        }
+        return best
     }
 
     /**
@@ -1663,6 +1734,8 @@ class RoiPageRecognitionEngine(
                 detector?.let { TranslationSafetyPrimitives.ForceReleasable { it.forceReleaseNativeBuffers() } },
                 roiOcrEngine?.let { TranslationSafetyPrimitives.ForceReleasable { it.forceReleaseNativeBuffers() } },
                 paddleDet?.let { TranslationSafetyPrimitives.ForceReleasable { it.forceReleaseNativeBuffers() } },
+                hybridPaddleEngine?.let { TranslationSafetyPrimitives.ForceReleasable { it.forceReleaseNativeBuffers() } },
+                hybridPaddleDet?.let { TranslationSafetyPrimitives.ForceReleasable { it.forceReleaseNativeBuffers() } },
                 inpainting?.let { TranslationSafetyPrimitives.ForceReleasable { it.forceReleaseNativeBuffers() } },
                 panelDetector?.let { TranslationSafetyPrimitives.ForceReleasable { it.forceReleaseNativeBuffers() } },
                 bubbleSegmenter?.let { TranslationSafetyPrimitives.ForceReleasable { it.forceReleaseNativeBuffers() } },

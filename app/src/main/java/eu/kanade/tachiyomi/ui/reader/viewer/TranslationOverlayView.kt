@@ -220,6 +220,9 @@ internal class TranslationOverlayView @JvmOverloads constructor(
         val scaleY = (bottomRight.y - topLeft.y) / pageHeight
         if (scaleX <= 0f || scaleY <= 0f) return
 
+        freeTextBackdropEnabled = runCatching {
+            Injekt.get<TranslationPreferences>().translationFreeTextBackdrop().get()
+        }.getOrDefault(freeTextBackdropEnabled)
         canvas.save()
         canvas.translate(topLeft.x, topLeft.y)
         canvas.scale(scaleX, scaleY)

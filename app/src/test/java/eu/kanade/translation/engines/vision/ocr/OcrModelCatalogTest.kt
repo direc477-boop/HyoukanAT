@@ -8,17 +8,17 @@ import tachiyomi.domain.translation.OcrModel
 class OcrModelCatalogTest {
 
     @Test
-    fun `japanese supports mangaocr paddleocr ctc and mlkit`() {
+    fun `japanese defaults to mangaocr with ctc as primary additional option`() {
         OcrModelCatalog.entriesFor(TextRecognizerLanguage.JAPANESE).map { it.model } shouldBe listOf(
             OcrModel.MANGAOCR,
-            OcrModel.PADDLEOCR_V6_SMALL,
             OcrModel.OCR_48PX_CTC,
+            OcrModel.PADDLEOCR_V6_SMALL,
             OcrModel.MLKIT,
         )
     }
 
     @Test
-    fun `non japanese languages do not support mangaocr`() {
+    fun `non japanese languages expose ctc as secondary option and do not support mangaocr`() {
         listOf(
             TextRecognizerLanguage.CHINESE,
             TextRecognizerLanguage.KOREAN,
@@ -35,9 +35,8 @@ class OcrModelCatalogTest {
             val expected = when (language) {
                 TextRecognizerLanguage.CHINESE,
                 TextRecognizerLanguage.ENGLISH,
-                -> listOf(OcrModel.MLKIT, OcrModel.PADDLEOCR_V6_SMALL, OcrModel.OCR_48PX_CTC)
-                TextRecognizerLanguage.KOREAN -> listOf(OcrModel.MLKIT, OcrModel.OCR_48PX_CTC)
-                else -> listOf(OcrModel.MLKIT)
+                -> listOf(OcrModel.MLKIT, OcrModel.OCR_48PX_CTC, OcrModel.PADDLEOCR_V6_SMALL)
+                else -> listOf(OcrModel.MLKIT, OcrModel.OCR_48PX_CTC)
             }
             OcrModelCatalog.entriesFor(language).map { it.model } shouldBe expected
         }

@@ -58,6 +58,12 @@ data class Ocr48pxCtcPaths(
     val dictionary: File,
 )
 
+@Keep
+data class Ocr48pxCtcLiteRtPaths(
+    val recognitionModelsByWidth: Map<Int, File>,
+    val dictionary: File,
+)
+
 /**
  * resolved paths for the PP-OCRv6 small **detection** (det) model.
  * The det model runs inside each ROI crop from Stage-1 detection to find
@@ -102,7 +108,8 @@ class OnnxModelStore(private val context: Context) {
      * access by this store. Retain that result for unchanged file metadata so
      * repeated warm accesses do not hash the full file again.
      */
-    private val verifiedModelCacheEntries = mutableSetOf<VerifiedModelCacheEntry>()
+    private val verifiedModelCacheEntries: MutableSet<VerifiedModelCacheEntry> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     private val modelsDir: File by lazy {
         File(context.noBackupFilesDir, "tachiyomiat-models").also { dir ->
@@ -259,6 +266,63 @@ class OnnxModelStore(private val context: Context) {
                 "alphabet-all-v5.txt",
                 "models/ocr/ocr-48px-ctc/alphabet-all-v5.txt",
             ),
+        )
+    }
+
+    fun ocr48pxCtcLiteRtAssetsAvailable(): Boolean {
+        val dir = File(modelsDir, "ocr-48px-ctc/litert")
+        val onDiskBuckets = dir.listFiles()
+            ?.any { it.isFile && OCR_48PX_LITERT_FILE_REGEX.matches(it.name) } == true
+        if (onDiskBuckets) return true
+        return try {
+            context.assets.list(OCR_48PX_LITERT_ASSET_DIR)
+                ?.any { OCR_48PX_LITERT_FILE_REGEX.matches(it) } == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun ensureOcr48pxCtcLiteRt(): Ocr48pxCtcLiteRtPaths {
+        val dir = File(modelsDir, "ocr-48px-ctc/litert").also { if (!it.exists()) it.mkdirs() }
+        val modelsByWidth = sortedMapOf<Int, File>()
+
+        // 1. Copy any bundled LiteRT width buckets from APK assets
+        val assetFiles = runCatching { context.assets.list(OCR_48PX_LITERT_ASSET_DIR)?.toList().orEmpty() }
+            .getOrDefault(emptyList())
+        for (name in assetFiles) {
+            val match = OCR_48PX_LITERT_FILE_REGEX.matchEntire(name) ?: continue
+            val width = match.groupValues[1].toIntOrNull() ?: continue
+            modelsByWidth[width] = copyIfNeeded(dir, name, "$OCR_48PX_LITERT_ASSET_DIR/$name")
+        }
+
+        // 2. Also pick up any buckets staged directly on disk in models/ocr-48px-ctc/litert
+        dir.listFiles()?.forEach { file ->
+            if (!file.isFile || file.length() <= 0L) return@forEach
+            val match = OCR_48PX_LITERT_FILE_REGEX.matchEntire(file.name) ?: return@forEach
+            val width = match.groupValues[1].toIntOrNull() ?: return@forEach
+            modelsByWidth.putIfAbsent(width, file)
+        }
+
+        require(modelsByWidth.isNotEmpty()) {
+            "No OCR 48px CTC LiteRT .tflite buckets found in assets ($OCR_48PX_LITERT_ASSET_DIR) or ${dir.absolutePath}"
+        }
+
+        val dictFile = if ("alphabet-all-v5.txt" in assetFiles) {
+            copyIfNeeded(dir, "alphabet-all-v5.txt", "$OCR_48PX_LITERT_ASSET_DIR/alphabet-all-v5.txt")
+        } else if (File(dir, "alphabet-all-v5.txt").isFile) {
+            File(dir, "alphabet-all-v5.txt")
+        } else {
+            val baseDir = File(modelsDir, "ocr-48px-ctc").also { if (!it.exists()) it.mkdirs() }
+            copyIfNeeded(
+                baseDir,
+                "alphabet-all-v5.txt",
+                "models/ocr/ocr-48px-ctc/alphabet-all-v5.txt",
+            )
+        }
+
+        return Ocr48pxCtcLiteRtPaths(
+            recognitionModelsByWidth = modelsByWidth,
+            dictionary = dictFile,
         )
     }
 
@@ -607,6 +671,8 @@ class OnnxModelStore(private val context: Context) {
         val PADDLE_LITERT_WIDTHS = listOf(160, 320, 480, 640, 1600)
         val PADDLE_LITERT_REQUIRED_ASSETS = PADDLE_LITERT_WIDTHS.map { "manga_rec_${it}_fp16.tflite" } +
             listOf("manga_det_960_fp16.tflite", "PP-OCRv6_small_rec.txt")
+        const val OCR_48PX_LITERT_ASSET_DIR = "models/ocr/ocr-48px-ctc/litert"
+        val OCR_48PX_LITERT_FILE_REGEX = Regex("^mit48pxctc_(\\d+)_fp16\\.tflite$")
 
         // Bundled-model generation label. Bump when shipping a new model
         // generation; the per-asset SHA-256 in ModelDeployment.computeStamp

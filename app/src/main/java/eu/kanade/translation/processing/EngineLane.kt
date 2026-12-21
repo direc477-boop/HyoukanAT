@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import logcat.LogPriority
@@ -226,6 +227,8 @@ internal class EngineLane(
         }
     }
 
+    private val rebuildMutex = kotlinx.coroutines.sync.Mutex()
+
     @Volatile
     internal var currentFromLang: TextRecognizerLanguage
         private set
@@ -239,6 +242,12 @@ internal class EngineLane(
     @Volatile
     internal var currentReadingOrder: tachiyomi.domain.translation.TranslationReadingOrder
         private set
+
+    @Volatile
+    private var currentIgnoreWatermarks: Boolean = true
+
+    @Volatile
+    private var currentDiagnostics: Boolean = false
 
     // @Volatile: these are reassigned from a translation coroutine (language change) and
     // read/closed from closeEngines() WITHOUT the permit (stop() on the main thread), so a
@@ -294,6 +303,10 @@ internal class EngineLane(
         val readingOrder: tachiyomi.domain.translation.TranslationReadingOrder,
         val fromLang: TextRecognizerLanguage,
         val toLang: TextTranslatorLanguage,
+        val deeplApiKeyHash: String = "",
+        val geminiThinkingMode: tachiyomi.domain.translation.GeminiThinkingMode = tachiyomi.domain.translation.GeminiThinkingMode.DISABLED,
+        val glossaryHash: String = "",
+        val autoDetectScript: Boolean = true,
     )
 
     /**
@@ -319,6 +332,10 @@ internal class EngineLane(
             readingOrder = translationPreferences.translationReadingOrder().get(),
             fromLang = fromLang,
             toLang = toLang,
+            deeplApiKeyHash = ShortHash.hash(translationPreferences.translationDeeplApiKey().get()),
+            geminiThinkingMode = translationPreferences.translationGeminiThinkingMode().get(),
+            glossaryHash = ShortHash.hash(translationPreferences.translationGlossary().get()),
+            autoDetectScript = translationPreferences.translationAutoDetectScript().get(),
         )
     }
 
@@ -421,7 +438,7 @@ internal class EngineLane(
         (recognitionEngine as? RoiPageRecognitionEngine)?.warmUp()
     }
 
-    internal fun closeEngines() {
+    internal fun closeEngines(onClosed: (() -> Unit)? = null) {
         // A stop invalidates cached engines immediately, but actual teardown may
         // only happen while no admitted native call is alive. If the lane is
         // occupied, the next admitted call rebuilds after the real native exit.
@@ -434,23 +451,26 @@ internal class EngineLane(
         // flag stays the rebuild authority.
         val recognitionToClose = recognitionEngine
         val translatorToClose = textTranslator
+        val drained = CompletableDeferred<Unit>()
+        // Publish waiter BEFORE checking count so an in-flight endTranslatorUse()
+        // dropping to 0 cannot slip past without signalling.
+        translatorUseDrained = drained
         if (translatorUseCount.get() == 0 || drainGraceMs <= 0L) {
+            if (translatorUseDrained === drained) translatorUseDrained = null
             // Fast path (idle lane, today's behavior) or a zero/expired-by-config
-            // grace: close synchronously. A grace of 0 is a test-only configuration;
-            // production's 5 s always takes the drain path below when busy.
-            closeEnginesNow(recognitionToClose, translatorToClose)
+            // grace: close synchronously.
+            closeEnginesNow(recognitionToClose, translatorToClose, onClosed)
             return
         }
         val scope = drainScope
         if (scope == null) {
-            closeEnginesNow(recognitionToClose, translatorToClose)
+            if (translatorUseDrained === drained) translatorUseDrained = null
+            closeEnginesNow(recognitionToClose, translatorToClose, onClosed)
             return
         }
         // Bounded NON-BLOCKING borrow drain (stop callers are on the main thread;
         // nothing joins): await the borrow release event, then close the SNAPSHOTTED
         // engines. Grace expiry closes anyway.
-        val drained = CompletableDeferred<Unit>()
-        translatorUseDrained = drained
         scope.launch {
             var drainedInTime = true
             try {
@@ -461,18 +481,24 @@ internal class EngineLane(
                     "TachiyomiAT engine drain grace expired: graceMs=$drainGraceMs — closing the " +
                         "engines under the in-flight borrow (the epoch guard retries the racing page)"
                 }
+            } finally {
+                if (translatorUseDrained === drained) translatorUseDrained = null
             }
             if (drainedInTime) {
                 logcat(LogPriority.INFO) {
                     "TachiyomiAT engine close drained: borrow ended, closing the snapshotted engines"
                 }
             }
-            closeEnginesNow(recognitionToClose, translatorToClose)
+            closeEnginesNow(recognitionToClose, translatorToClose, onClosed)
         }
     }
 
     /** Closes the given engine references when the native lane is momentarily idle. */
-    private fun closeEnginesNow(recognitionToClose: PageRecognitionEngine, translatorToClose: TextTranslator) {
+    private fun closeEnginesNow(
+        recognitionToClose: PageRecognitionEngine,
+        translatorToClose: TextTranslator,
+        onClosed: (() -> Unit)? = null,
+    ) {
         val closedNow = nativeRunQuarantine.tryRunExclusive {
             try {
                 recognitionToClose.close()
@@ -481,7 +507,27 @@ internal class EngineLane(
                 translatorToClose.close()
             } catch (_: Exception) {}
         }
-        if (!closedNow) {
+        if (closedNow) {
+            onClosed?.invoke()
+            return
+        }
+        val scope = drainScope
+        if (scope != null) {
+            logcat(LogPriority.WARN) {
+                "TachiyomiAT engine close deferred until native quarantine exits"
+            }
+            scope.launch {
+                nativeRunQuarantine.runExclusive {
+                    try {
+                        recognitionToClose.close()
+                    } catch (_: Exception) {}
+                    try {
+                        translatorToClose.close()
+                    } catch (_: Exception) {}
+                }
+                onClosed?.invoke()
+            }
+        } else {
             logcat(LogPriority.WARN) {
                 "TachiyomiAT engine close deferred: reason=native invocation still alive"
             }
@@ -501,8 +547,8 @@ internal class EngineLane(
     internal suspend fun ensureTranslatorRebuiltForEpochRetry(
         fromLang: TextRecognizerLanguage,
         toLang: TextTranslatorLanguage,
-    ) {
-        if (!enginesClosed) return
+    ) = rebuildMutex.withLock {
+        if (!enginesClosed) return@withLock
         val retired = textTranslator
         withContext(Dispatchers.IO) {
             try {
@@ -531,12 +577,14 @@ internal class EngineLane(
         fromLang: TextRecognizerLanguage,
         toLang: TextTranslatorLanguage,
         runScopedOcrModel: OcrModel? = null,
-    ) {
+    ) = rebuildMutex.withLock {
         val selectedOcrModel = runScopedOcrModel ?: OcrModelCatalog.selectedModel(translationPreferences, fromLang)
         val desiredInpaintingMode = inpaintingModeFromPref()
         val desiredNeuralInpaintModel = neuralInpaintModelFromPref()
         val desiredInpaintingHardwareOverride = requestedInpaintingHardwareOverride
         val desiredReadingOrder = translationPreferences.translationReadingOrder().get()
+        val desiredIgnoreWatermarks = translationPreferences.translationIgnoreScanlatorWatermarks().get()
+        val desiredDiagnostics = translationPreferences.translationDiagnostics().get()
         val rebuildClosedEngines = enginesClosed
         val shouldRebuildRecognition = rebuildClosedEngines ||
             fromLang != currentFromLang ||
@@ -549,15 +597,22 @@ internal class EngineLane(
                 oldHardwareOverride = currentInpaintingHardwareOverride,
                 newHardwareOverride = desiredInpaintingHardwareOverride,
             ) ||
-            desiredReadingOrder != currentReadingOrder
+            desiredReadingOrder != currentReadingOrder ||
+            desiredIgnoreWatermarks != currentIgnoreWatermarks ||
+            desiredDiagnostics != currentDiagnostics
         if (shouldRebuildRecognition) {
-            recognitionEngine.close()
+            val retiredRecognition = recognitionEngine
+            nativeRunQuarantine.runExclusive {
+                runCatching { retiredRecognition.close() }
+            }
             currentFromLang = fromLang
             currentOcrModel = selectedOcrModel
             currentInpaintingMode = desiredInpaintingMode
             currentNeuralInpaintModel = desiredNeuralInpaintModel
             currentInpaintingHardwareOverride = desiredInpaintingHardwareOverride
             currentReadingOrder = desiredReadingOrder
+            currentIgnoreWatermarks = desiredIgnoreWatermarks
+            currentDiagnostics = desiredDiagnostics
             recognitionEngine = createRecognitionEngine(
                 fromLang,
                 currentOcrModel,
@@ -571,7 +626,7 @@ internal class EngineLane(
         val desiredSignature = computeTranslatorSignature(fromLang, toLang)
         if (rebuildClosedEngines || desiredSignature != currentTranslatorSignature) {
             withContext(Dispatchers.IO) { textTranslator.close() }
-            textTranslator = TranslationEngineBuilder.build(translationPreferences, fromLang, toLang)
+            textTranslator = translatorFactory(fromLang, toLang)
             currentTranslatorSignature = desiredSignature
         }
         if (rebuildClosedEngines) {

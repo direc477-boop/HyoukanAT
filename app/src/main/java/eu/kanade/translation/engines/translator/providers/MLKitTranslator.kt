@@ -47,8 +47,12 @@ class MLKitTranslator(
 
     private suspend fun translatorForSourceCode(sourceCode: String, defaultTranslator: Translator): Translator {
         if (sourceCode == fromLang.code) return defaultTranslator
-        val mlKitSource = TranslateLanguage.fromLanguageTag(sourceCode) ?: return defaultTranslator
-        val mlKitTarget = TranslateLanguage.fromLanguageTag(toLang.code) ?: TranslateLanguage.ENGLISH
+        val mlKitSource = TranslateLanguage.fromLanguageTag(sourceCode)
+            ?: TranslateLanguage.fromLanguageTag(sourceCode.substringBefore('-'))
+            ?: return defaultTranslator
+        val mlKitTarget = TranslateLanguage.fromLanguageTag(toLang.code)
+            ?: TranslateLanguage.fromLanguageTag(toLang.code.substringBefore('-'))
+            ?: TranslateLanguage.ENGLISH
         val client = synchronized(translatorLock) {
             if (closed) throw IllegalStateException("ML Kit translator was closed/unavailable")
             overrideTranslators.computeIfAbsent(mlKitSource) {

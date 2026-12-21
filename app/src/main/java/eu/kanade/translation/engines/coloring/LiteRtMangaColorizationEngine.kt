@@ -79,6 +79,15 @@ internal class LiteRtMangaColorizationEngine(
         if (!initialized) {
             check(isAvailable()) { initError ?: "LiteRtMangaColorization unavailable" }
         }
+        if (source.height > source.width * 2 && source.width >= 192) {
+            return MangaColorizationImageProcessing.colorizeTallStripTiled(source) { tile ->
+                colorizeSingleFrame(tile)
+            }
+        }
+        return colorizeSingleFrame(source)
+    }
+
+    private fun colorizeSingleFrame(source: Bitmap): Bitmap {
         val activeModel = checkNotNull(model) { initError ?: "LiteRtMangaColorization unavailable" }
         val inBuf = checkNotNull(inputBuffer) { "LiteRT input buffer missing" }
         val outBuf = checkNotNull(outputBuffer) { "LiteRT output buffer missing" }

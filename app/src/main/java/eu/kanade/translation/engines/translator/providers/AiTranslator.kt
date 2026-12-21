@@ -7,8 +7,15 @@ import eu.kanade.translation.engines.translator.ProviderFailureRetryability
 import eu.kanade.translation.engines.translator.contextual.ContextualRequestProtocol
 import eu.kanade.translation.engines.translator.contextual.ContextualTextTranslator
 import eu.kanade.translation.engines.translator.contextual.ContextualTranslationBatch
+import eu.kanade.translation.engines.translator.contextual.STRUCTURAL_REFUSAL_DIAGNOSTIC
+import eu.kanade.translation.engines.translator.contextual.StableBlockIds
+import eu.kanade.translation.engines.translator.contextual.TranslationBlockFilters
 import eu.kanade.translation.engines.translator.contextual.TranslationContextChunk
+import eu.kanade.translation.engines.translator.contextual.TranslationContextChunkPlanner
+import eu.kanade.translation.engines.translator.contextual.TranslationResponseFaithfulness
 import eu.kanade.translation.engines.translator.contextual.applyBatchToChunk
+import eu.kanade.translation.engines.translator.retry.AiChunkOutcome
+import eu.kanade.translation.engines.translator.retry.translateAiChunkWithAdaptiveRetry
 import eu.kanade.translation.model.PageTranslation
 
 /**
@@ -52,22 +59,115 @@ abstract class AiTranslator : BaseTranslator(), ContextualTextTranslator {
         ),
     )
 
+    protected open val maxOutputTokensLimit: Int get() = 8192
+
+    protected open val chunkPlannerProfile: TranslationContextChunkPlanner.Profile
+        get() = TranslationContextChunkPlanner.Profile.DEFAULT
+
     override suspend fun translate(pages: MutableMap<String, PageTranslation>) {
         val linkedPages = LinkedHashMap(pages)
-        val blockCount = linkedPages.values.sumOf { it.blocks.size }
-        val chunk = TranslationContextChunk(
+        val hasTranslatableText = linkedPages.values.any { page ->
+            page.blocks.any { it.text.isNotBlank() }
+        }
+        if (!hasTranslatableText) return
+
+        val pageIndexes = LinkedHashMap<String, Int>(linkedPages.size)
+        var pageOrdinal = 0
+        linkedPages.forEach { (pageKey, page) ->
+            pageIndexes[pageKey] = pageOrdinal
+            StableBlockIds.assign(page, pageOrdinal)
+            pageOrdinal++
+        }
+
+        val planResult = TranslationContextChunkPlanner.plan(
             pages = linkedPages,
-            blockCount = blockCount,
-            rollingContext = "",
-            estimatedPromptTokens = 0,
-            maxOutputTokens = 8192,
-            protocol = ContextualRequestProtocol.LEGACY,
+            requestedOutputTokens = maxOutputTokensLimit,
+            profile = chunkPlannerProfile,
+            pageIndexes = pageIndexes,
+            sourceLanguageCode = fromLang.code,
+            targetLanguageCode = toLang.code,
         )
-        translateContextual(chunk)
+        if (planResult.chunks.isEmpty() && planResult.rejectedPages.isNotEmpty()) {
+            throw ProviderFailureException(
+                ProviderFailure(
+                    kind = ProviderFailureKind.CONFIGURATION,
+                    retryability = ProviderFailureRetryability.TERMINAL,
+                    safeSummary = planResult.rejectedPages.values.first(),
+                ),
+            )
+        }
+
+        val blocksByStableId = HashMap<String, eu.kanade.translation.model.TranslationBlock>()
+        linkedPages.values.forEach { page ->
+            page.blocks.forEach { block ->
+                block.blockId?.let { id -> blocksByStableId[id] = block }
+            }
+        }
+
+        var rollingContext = ""
+        for (rawChunk in planResult.chunks) {
+            val chunkWithContext = TranslationContextChunkPlanner.withRollingContext(
+                chunk = rawChunk,
+                rollingContext = rollingContext,
+                requestedOutputTokens = maxOutputTokensLimit,
+                profile = chunkPlannerProfile,
+            )
+            val outcome = translateAiChunkWithAdaptiveRetry(
+                translator = this,
+                chunk = chunkWithContext,
+                requestedOutputTokens = maxOutputTokensLimit,
+                profile = chunkPlannerProfile,
+                label = chunkWithContext.pages.keys.joinToString("|"),
+            )
+            outcome.blockTranslations.forEach { (stableId, translatedText) ->
+                val target = blocksByStableId[stableId] ?: return@forEach
+                if (target.userEditedAt != null) return@forEach
+                target.translation = OcrArtifactSanitizer.sanitize(translatedText)
+            }
+            when (outcome) {
+                is AiChunkOutcome.Complete -> {
+                    val translatedViews = chunkWithContext.pages.mapValues { (key, _) -> linkedPages.getValue(key) }
+                    rollingContext = TranslationContextChunkPlanner.updateRollingContext(rollingContext, translatedViews)
+                }
+                is AiChunkOutcome.Terminal -> {
+                    TranslationBlockFilters.removeWatermarkBlocks(pages)
+                    throw ProviderFailureException(outcome.failure)
+                }
+                is AiChunkOutcome.Paused -> {
+                    TranslationBlockFilters.removeWatermarkBlocks(pages)
+                    throw ProviderFailureException(outcome.failure)
+                }
+            }
+        }
+        TranslationBlockFilters.removeWatermarkBlocks(pages)
+        if (planResult.rejectedPages.isNotEmpty()) {
+            throw ProviderFailureException(
+                ProviderFailure(
+                    kind = ProviderFailureKind.CONFIGURATION,
+                    retryability = ProviderFailureRetryability.TERMINAL,
+                    safeSummary = planResult.rejectedPages.values.first(),
+                ),
+            )
+        }
     }
 
     override suspend fun translateContextual(chunk: TranslationContextChunk): ContextualTranslationBatch {
         val batch = translateContextualStructured(chunk)
+        val responseRefused = batch.validationErrors.any { it == STRUCTURAL_REFUSAL_DIAGNOSTIC } ||
+            batch.results.any { result ->
+                TranslationResponseFaithfulness.isStructuralRefusal(
+                    OcrArtifactSanitizer.sanitize(result.text),
+                )
+            }
+        if (responseRefused) {
+            throw ProviderFailureException(
+                ProviderFailure(
+                    kind = ProviderFailureKind.REFUSAL,
+                    retryability = ProviderFailureRetryability.TERMINAL,
+                    safeSummary = "Provider refused translation request",
+                ),
+            )
+        }
         applyBatchToChunk(chunk, batch)
         return batch
     }

@@ -224,7 +224,11 @@ class TranslationManager private constructor(
         val next = buildColorizationEngine(model)
         processor.colorizationEngine = next
         colorizationEngine = next
-        previous?.close()
+        if (previous != null && previous !== next) {
+            applicationScope.launch(Dispatchers.IO) {
+                processor.retireColorizationEngine(previous)
+            }
+        }
     }
 
     internal val activeStores = ActiveChapterStoreRegistry()

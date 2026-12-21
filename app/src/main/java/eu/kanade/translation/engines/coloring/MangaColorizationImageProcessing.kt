@@ -180,6 +180,79 @@ internal object MangaColorizationImageProcessing {
         return target
     }
 
+    /**
+     * Colorizes a tall webtoon strip in overlapping vertical tiles so full-page
+     * letterboxing never crushes the horizontal width below usable resolution.
+     */
+    fun colorizeTallStripTiled(
+        source: Bitmap,
+        colorizeTile: (Bitmap) -> Bitmap,
+    ): Bitmap {
+        val w = source.width
+        val h = source.height
+        val tileHeight = (w * 3 / 2).coerceIn(minOf(512, h), h)
+        val overlap = (tileHeight / 6).coerceIn(48, 160).coerceAtMost(tileHeight / 2)
+        val step = (tileHeight - overlap).coerceAtLeast(1)
+
+        val output = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val prevOverlapPixels = IntArray(w * overlap)
+        val curRowPixels = IntArray(w)
+        var prevBottom = 0
+        var top = 0
+        var firstTile = true
+
+        while (true) {
+            val actualTop = if (top + tileHeight >= h) (h - tileHeight).coerceAtLeast(0) else top
+            val actualHeight = minOf(tileHeight, h - actualTop)
+            val crop = Bitmap.createBitmap(source, 0, actualTop, w, actualHeight)
+            val coloredCrop = try {
+                colorizeTile(crop)
+            } finally {
+                if (crop !== source && !crop.isRecycled) crop.recycle()
+            }
+            try {
+                if (firstTile) {
+                    val pixels = IntArray(w * actualHeight)
+                    coloredCrop.getPixels(pixels, 0, w, 0, 0, w, actualHeight)
+                    output.setPixels(pixels, 0, w, 0, actualTop, w, actualHeight)
+                    firstTile = false
+                } else {
+                    val blendRows = (prevBottom - actualTop).coerceIn(0, actualHeight)
+                    if (blendRows > 0) {
+                        output.getPixels(prevOverlapPixels, 0, w, 0, actualTop, w, blendRows)
+                        for (ry in 0 until blendRows) {
+                            val alpha = (ry + 1).toFloat() / (blendRows + 1).toFloat()
+                            val inv = 1f - alpha
+                            coloredCrop.getPixels(curRowPixels, 0, w, 0, ry, w, 1)
+                            val prevOffset = ry * w
+                            for (x in 0 until w) {
+                                val p0 = prevOverlapPixels[prevOffset + x]
+                                val p1 = curRowPixels[x]
+                                val r = (((p0 shr 16) and 0xFF) * inv + ((p1 shr 16) and 0xFF) * alpha).toInt().coerceIn(0, 255)
+                                val g = (((p0 shr 8) and 0xFF) * inv + ((p1 shr 8) and 0xFF) * alpha).toInt().coerceIn(0, 255)
+                                val b = ((p0 and 0xFF) * inv + (p1 and 0xFF) * alpha).toInt().coerceIn(0, 255)
+                                curRowPixels[x] = argb(r, g, b)
+                            }
+                            output.setPixels(curRowPixels, 0, w, 0, actualTop + ry, w, 1)
+                        }
+                    }
+                    val remainingRows = actualHeight - blendRows
+                    if (remainingRows > 0) {
+                        val tailPixels = IntArray(w * remainingRows)
+                        coloredCrop.getPixels(tailPixels, 0, w, 0, blendRows, w, remainingRows)
+                        output.setPixels(tailPixels, 0, w, 0, actualTop + blendRows, w, remainingRows)
+                    }
+                }
+                prevBottom = actualTop + actualHeight
+            } finally {
+                if (coloredCrop !== source && !coloredCrop.isRecycled) coloredCrop.recycle()
+            }
+            if (actualTop + actualHeight >= h) break
+            top += step
+        }
+        return output
+    }
+
     /** Capped merge dimensions preserving aspect; [MAX_MERGE_PIXELS] bounds work size on both paths. */
     fun mergeDimensions(sourceWidth: Int, sourceHeight: Int): Pair<Int, Int> {
         require(sourceWidth > 0 && sourceHeight > 0) { "Source dimensions must be positive" }

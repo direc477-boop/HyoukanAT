@@ -510,15 +510,17 @@ class LiteRTMangaInpaintingEngine(
             return image
         }
 
-        ensureInitialized()
-        if (model == null) {
-            logcat(LogPriority.WARN) { "[LiteRTInpaint] CompiledModel not available; returning unmodified bitmap" }
-            return image
-        }
+        synchronized(initLock) {
+            ensureInitialized()
+            if (model == null) {
+                logcat(LogPriority.WARN) { "[LiteRTInpaint] CompiledModel not available; returning unmodified bitmap" }
+                return image
+            }
 
-        val result = image.copy(Bitmap.Config.ARGB_8888, true)
-        fillPatchesInPlace(result, boxes)
-        return result
+            val result = image.copy(Bitmap.Config.ARGB_8888, true)
+            fillPatchesInPlace(result, boxes)
+            return result
+        }
     }
 
     /**
@@ -534,10 +536,12 @@ class LiteRTMangaInpaintingEngine(
         groupBoxes: List<IntArray>,
     ): Bitmap? {
         if (groupBoxes.isEmpty()) return image
-        ensureInitialized()
-        if (model == null) return null
-        fillPatchesInPlace(image, groupBoxes)
-        return image
+        synchronized(initLock) {
+            ensureInitialized()
+            if (model == null) return null
+            fillPatchesInPlace(image, groupBoxes)
+            return image
+        }
     }
 
     /**
@@ -555,7 +559,6 @@ class LiteRTMangaInpaintingEngine(
      * unavailable or the geometry does not match (the caller falls back to the
      * ONNX ladder, then the solid median blend).
      */
-    @Synchronized
     fun inpaintMaskedSquare(
         image: Bitmap,
         localMask: ByteArray,
@@ -566,55 +569,54 @@ class LiteRTMangaInpaintingEngine(
         if (localMask.size != side * side) return null
         if (crop.size < 4 || crop[2] - crop[0] != side || crop[3] - crop[1] != side) return null
         if (crop[0] < 0 || crop[1] < 0) return null
-        ensureInitialized()
         synchronized(initLock) {
+            ensureInitialized()
             if (model == null) return null
-        }
-        val sourceSquare = IntArray(side * side)
-        image.getPixels(sourceSquare, 0, side, crop[0], crop[1], side, side)
+            val sourceSquare = IntArray(side * side)
+            image.getPixels(sourceSquare, 0, side, crop[0], crop[1], side, side)
 
-        // Flat speech-bubble bypass: solid white/cream/colored bubbles fill cleanly
-        // in <1 ms with zero neural gray haze instead of running LaMa/AOT inference.
-        val uniformBubbleColor = PushPullGradient.detectUniformRingFillColor(
-            pixels = sourceSquare,
-            width = side,
-            height = side,
-            mask = localMask,
-            ring = PushPullGradient.DEFAULT_RING,
-            maxChannelDelta = 12,
-            minUniformFraction = 0.92f,
-        )
-        if (uniformBubbleColor != null) {
-            return IntArray(side * side) { uniformBubbleColor }
-        }
-
-        val localMaskPixels = IntArray(side * side) { i ->
-            if (localMask[i] != 0.toByte()) 0xFFFFFFFF.toInt() else 0
-        }
-
-        // 1:1 padding into the 512x512 tensor canvas. When side == 512 this is
-        // a direct copy; the mask shape survives exactly (no resize, no warp).
-        if (side == MODEL_INPUT_SIZE) {
-            System.arraycopy(sourceSquare, 0, paddedSourcePixels, 0, side * side)
-            System.arraycopy(localMaskPixels, 0, paddedMaskPixels, 0, side * side)
-        } else {
-            val background = PushPullGradient.localRingMedian(
-                sourceSquare,
-                side,
-                side,
-                localMask,
-                PushPullGradient.DEFAULT_RING,
+            // Flat speech-bubble bypass: solid white/cream/colored bubbles fill cleanly
+            // in <1 ms with zero neural gray haze instead of running LaMa/AOT inference.
+            val uniformBubbleColor = PushPullGradient.detectUniformRingFillColor(
+                pixels = sourceSquare,
+                width = side,
+                height = side,
+                mask = localMask,
+                ring = PushPullGradient.DEFAULT_RING,
+                maxChannelDelta = 12,
+                minUniformFraction = 0.92f,
             )
-            InpaintPadOps.padSquareInto(sourceSquare, side, background, paddedSourcePixels)
-            InpaintPadOps.padSquareInto(localMaskPixels, side, 0, paddedMaskPixels)
-        }
+            if (uniformBubbleColor != null) {
+                return IntArray(side * side) { uniformBubbleColor }
+            }
 
-        val outputValues = runPaddedModel() ?: return null
-        return decodeOutputSquare(outputValues, side)
+            val localMaskPixels = IntArray(side * side) { i ->
+                if (localMask[i] != 0.toByte()) 0xFFFFFFFF.toInt() else 0
+            }
+
+            // 1:1 padding into the 512x512 tensor canvas. When side == 512 this is
+            // a direct copy; the mask shape survives exactly (no resize, no warp).
+            if (side == MODEL_INPUT_SIZE) {
+                System.arraycopy(sourceSquare, 0, paddedSourcePixels, 0, side * side)
+                System.arraycopy(localMaskPixels, 0, paddedMaskPixels, 0, side * side)
+            } else {
+                val background = PushPullGradient.localRingMedian(
+                    sourceSquare,
+                    side,
+                    side,
+                    localMask,
+                    PushPullGradient.DEFAULT_RING,
+                )
+                InpaintPadOps.padSquareInto(sourceSquare, side, background, paddedSourcePixels)
+                InpaintPadOps.padSquareInto(localMaskPixels, side, 0, paddedMaskPixels)
+            }
+
+            val outputValues = runPaddedModel() ?: return null
+            return decodeOutputSquare(outputValues, side)
+        }
     }
 
-    /** Runs the model on the shared padded tensors; null when the model is closed. */
-    @Synchronized
+    /** Runs the model on the shared padded tensors; null when the model is closed. Caller holds [initLock]. */
     private fun runPaddedModel(): FloatArray? {
         val activeModel = model ?: return null
         val imageBuffer = imageInputBuffer ?: return null
@@ -749,8 +751,7 @@ class LiteRTMangaInpaintingEngine(
         }
     }
 
-    /** Page dims cached per fill for the benchmark log. */
-    @Synchronized
+    /** Page dims cached per fill for the benchmark log. Caller holds [initLock]. */
     private fun fillPatchesInPlace(
         image: Bitmap,
         boxes: List<IntArray>,
@@ -900,7 +901,11 @@ class LiteRTMangaInpaintingEngine(
     ): List<InpaintPatch> {
         if (boxes.isEmpty()) return emptyList()
 
-        // Decompose any tall or wide boxes exceeding MAX_CLUSTER_BOX_SIZE into overlapping tiles
+        val side = min(patchSize, min(pageW, pageH))
+        val maxClusterSpan = (side - (2 * pad)).coerceAtLeast(64)
+        val effectiveMaxBoxSize = min(MAX_CLUSTER_BOX_SIZE, maxClusterSpan)
+
+        // Decompose any tall or wide boxes exceeding effectiveMaxBoxSize into overlapping tiles
         val inputBoxes = mutableListOf<IntArray>()
         for (box in boxes) {
             val bw = box[2] - box[0]
@@ -913,15 +918,22 @@ class LiteRTMangaInpaintingEngine(
                 }
                 continue
             }
-            if (bw > MAX_CLUSTER_BOX_SIZE || bh > MAX_CLUSTER_BOX_SIZE) {
-                inputBoxes.addAll(InpaintBoxGeometry.tileBounds(box[0], box[1], box[2], box[3], tile = MAX_CLUSTER_BOX_SIZE, overlap = 32))
+            if (bw > effectiveMaxBoxSize || bh > effectiveMaxBoxSize) {
+                inputBoxes.addAll(
+                    InpaintBoxGeometry.tileBounds(
+                        box[0],
+                        box[1],
+                        box[2],
+                        box[3],
+                        tile = effectiveMaxBoxSize,
+                        overlap = min(32, effectiveMaxBoxSize / 2),
+                    ),
+                )
             } else {
                 inputBoxes.add(box)
             }
         }
 
-        val side = min(patchSize, min(pageW, pageH))
-        val maxClusterSpan = (side - (2 * pad)).coerceAtLeast(64)
         val patches = mutableListOf<InpaintPatch>()
         // Spatial ordering packs neighboring boxes into fewer 512x512 patches.
         val unassigned = inputBoxes.sortedWith(compareBy<IntArray>({ it[1] / 256 }, { it[0] })).toMutableList()
@@ -1000,10 +1012,8 @@ class LiteRTMangaInpaintingEngine(
 
     override fun close() {
         synchronized(initLock) {
-            synchronized(this) {
-                closeRuntime()
-                isInitialized = false
-            }
+            closeRuntime()
+            isInitialized = false
         }
     }
 }

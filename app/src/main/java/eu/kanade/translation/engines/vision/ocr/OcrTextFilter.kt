@@ -43,7 +43,7 @@ object OcrTextFilter {
             language == TextRecognizerLanguage.CHINESE ||
             language == TextRecognizerLanguage.KOREAN
         if (cjk) {
-            return text.any { it.isCjk() }
+            return text.any { it.isCjk() } || text.count { it.isLetter() } >= 2
         }
         return text.any { it.isLetter() }
     }
@@ -61,12 +61,18 @@ object OcrTextFilter {
 
     // Hiragana (U+3040–U+309F), Katakana (U+30A0–U+30FF),
     // CJK Unified Ideographs (U+4E00–U+9FFF), CJK Extension A (U+3400–U+4DBF),
-    // Hangul Syllables (U+AC00–U+D7AF), CJK Compatibility (U+F900–U+FAFF)
+    // Hangul Syllables (U+AC00–U+D7AF), Hangul Jamo (U+1100–U+11FF),
+    // Hangul Compatibility Jamo (U+3130–U+318F), Hangul Jamo Ext-A/B,
+    // CJK Compatibility (U+F900–U+FAFF)
     private fun Char.isCjk(): Boolean =
         this in '\u3040'..'\u309F' ||
             this in '\u30A0'..'\u30FF' ||
             this in '\u4E00'..'\u9FFF' ||
             this in '\u3400'..'\u4DBF' ||
             this in '\uAC00'..'\uD7AF' ||
+            this in '\u1100'..'\u11FF' ||
+            this in '\u3130'..'\u318F' ||
+            this in '\uA960'..'\uA97F' ||
+            this in '\uD7B0'..'\uD7FF' ||
             this in '\uF900'..'\uFAFF'
 }

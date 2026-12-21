@@ -237,6 +237,7 @@ internal class BatchTranslationCoordinator(
             // any queue additions that landed during that window instead of
             // replacing them with the startup snapshot.
             val durableIds = queueStore.load()
+            val durableColorizeOnlyIds = queueStore.loadColorizeOnlyIds()
             val merged = mergeRestoredQueueEntries(
                 durableIds = durableIds,
                 restoredById = restored.mapNotNull { translation ->
@@ -248,9 +249,15 @@ internal class BatchTranslationCoordinator(
             )
             if (merged.isNotEmpty()) {
                 _queueState.value = merged
+                val mergedIds = merged.mapNotNull { it.chapter.id }
+                val mergedIdSet = mergedIds.toSet()
+                val survivingColorizeOnlyIds = (
+                    merged.filter { it.colorizeOnly }.mapNotNull { it.chapter.id } +
+                        durableColorizeOnlyIds.filter { it in mergedIdSet }
+                    ).toMutableSet()
                 // Re-save so self-healed stale ids are removed while concurrent
-                // additions retained by the merge remain durable.
-                queueStore.save(merged.mapNotNull { it.chapter.id })
+                // additions and colorizeOnly flags remain durable.
+                queueStore.save(mergedIds, survivingColorizeOnlyIds)
             } else {
                 _queueState.value = emptyList()
                 queueStore.clear()

@@ -825,6 +825,7 @@ object TextLayoutPlanner {
             // Skip the legibility floor so text fits the clipped bounds instead of
             // being cut off.
             fontSize = fitFont
+            strokeWidth = computeStrokeWidth(fontSize, scale)
         }
 
         // (C) Containment clip: fall back to clipping at the region boundary when
@@ -853,6 +854,7 @@ object TextLayoutPlanner {
                     measurer,
                 )
                 fontSize = fitFont
+                strokeWidth = computeStrokeWidth(fontSize, scale)
             }
         }
 
@@ -897,7 +899,7 @@ object TextLayoutPlanner {
             )
             strokeWidth = computeStrokeWidth(fontSize, scale)
             clipRect = null
-        } else if (anchorToOcrCenter) {
+        } else if (anchorToOcrCenter && clipRect == null && !grown.grewLeft && !grown.grewRight && !rect.reshaped) {
             originX = block.x + block.width / 2f
             originY = block.y + block.height / 2f
             drawAlign = TextAlign.CENTER

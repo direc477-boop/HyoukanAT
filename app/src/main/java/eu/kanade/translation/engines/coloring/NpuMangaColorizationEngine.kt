@@ -94,7 +94,8 @@ internal class NpuMangaColorizationEngine(
     @Synchronized
     override fun currentStamp(): String? {
         val base = stamp ?: return null
-        return base + if (preferFfdnetDenoising()) {
+        val ffdnetActive = preferFfdnetDenoising() && ffdnetEngine?.isAvailable() == true
+        return base + if (ffdnetActive) {
             MangaColorizationPreprocessor.STAMP_FFDNET_SUFFIX
         } else {
             MangaColorizationPreprocessor.STAMP_SUFFIX
@@ -103,6 +104,15 @@ internal class NpuMangaColorizationEngine(
 
     @Synchronized
     override fun colorize(source: Bitmap, seed: Long): Bitmap {
+        if (source.height > source.width * 2 && source.width >= MINIMUM_CONTENT_DIMENSION) {
+            return MangaColorizationImageProcessing.colorizeTallStripTiled(source) { tile ->
+                colorizeSingleFrame(tile)
+            }
+        }
+        return colorizeSingleFrame(source)
+    }
+
+    private fun colorizeSingleFrame(source: Bitmap): Bitmap {
         // seed is unused: the generator is deterministic.
         val active = session ?: throw IllegalStateException(
             initFailure?.let { "MCV2 NPU colorization unavailable (no fallback): $it" }

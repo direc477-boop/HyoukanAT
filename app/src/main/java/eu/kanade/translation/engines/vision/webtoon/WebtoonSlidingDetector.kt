@@ -95,55 +95,117 @@ object WebtoonSlidingDetector {
     ): List<Detection> {
         if (detections.size <= 1) return detections
 
-        val sorted = detections.sortedByDescending { it.score }
-        val merged = ArrayList<Detection>()
-        val consumed = BooleanArray(sorted.size)
+        var working = detections
+        var mergedAny = true
+        while (mergedAny) {
+            mergedAny = false
+            val sorted = working.sortedByDescending { it.score }
+            val merged = ArrayList<Detection>(sorted.size)
+            val consumed = BooleanArray(sorted.size)
 
-        for (i in sorted.indices) {
-            if (consumed[i]) continue
-            var current = sorted[i]
-            consumed[i] = true
+            for (i in sorted.indices) {
+                if (consumed[i]) continue
+                var current = sorted[i]
+                consumed[i] = true
 
-            for (j in i + 1 until sorted.size) {
-                if (consumed[j]) continue
-                val candidate = sorted[j]
+                for (j in i + 1 until sorted.size) {
+                    if (consumed[j]) continue
+                    val candidate = sorted[j]
 
-                // Only merge detections of the same category (e.g. bubble with bubble)
-                if (current.label != candidate.label) continue
+                    // Only merge detections of the same category (e.g. bubble with bubble)
+                    if (current.label != candidate.label) continue
 
-                val iou = BoxGeometry.iou(current.bbox, candidate.bbox)
-                val interArea = BoxGeometry.intersectionArea(current.bbox, candidate.bbox)
-                val minArea = min(BoxGeometry.bboxArea(current.bbox), BoxGeometry.bboxArea(candidate.bbox))
-                val containment = if (minArea > 0) interArea.toFloat() / minArea.toFloat() else 0f
+                    val iou = BoxGeometry.iou(current.bbox, candidate.bbox)
+                    val interArea = BoxGeometry.intersectionArea(current.bbox, candidate.bbox)
+                    val minArea = min(BoxGeometry.bboxArea(current.bbox), BoxGeometry.bboxArea(candidate.bbox))
+                    val containment = if (minArea > 0) interArea.toFloat() / minArea.toFloat() else 0f
 
-                // Check for sliding window seam collinearity: two boxes sharing >60% horizontal span
-                // that meet or overlap along a vertical seam
-                val xOverlap = max(0, min(current.bbox[2], candidate.bbox[2]) - max(current.bbox[0], candidate.bbox[0]))
-                val minWidth = min(current.bbox[2] - current.bbox[0], candidate.bbox[2] - candidate.bbox[0])
-                val xOverlapRatio = if (minWidth > 0) xOverlap.toFloat() / minWidth.toFloat() else 0f
-                val yOverlap = max(0, min(current.bbox[3], candidate.bbox[3]) - max(current.bbox[1], candidate.bbox[1]))
-                val verticalGap = max(0, max(current.bbox[1], candidate.bbox[1]) - min(current.bbox[3], candidate.bbox[3]))
-                val isSeamCollinear = xOverlapRatio >= 0.60f && (yOverlap > 0 || verticalGap <= 20)
+                    // Check for sliding window seam collinearity: two boxes sharing >60% horizontal span
+                    // that meet or overlap along a vertical seam
+                    val xOverlap = max(0, min(current.bbox[2], candidate.bbox[2]) - max(current.bbox[0], candidate.bbox[0]))
+                    val minWidth = min(current.bbox[2] - current.bbox[0], candidate.bbox[2] - candidate.bbox[0])
+                    val xOverlapRatio = if (minWidth > 0) xOverlap.toFloat() / minWidth.toFloat() else 0f
+                    val yOverlap = max(0, min(current.bbox[3], candidate.bbox[3]) - max(current.bbox[1], candidate.bbox[1]))
+                    val verticalGap = max(0, max(current.bbox[1], candidate.bbox[1]) - min(current.bbox[3], candidate.bbox[3]))
+                    val isSeamCollinear = xOverlapRatio >= 0.60f && (yOverlap > 0 || verticalGap <= 20)
 
-                if (iou >= iouThreshold || containment >= 0.70f || isSeamCollinear) {
-                    consumed[j] = true
-                    // Merge into union bounding box
-                    val unionBox = intArrayOf(
-                        min(current.bbox[0], candidate.bbox[0]),
-                        min(current.bbox[1], candidate.bbox[1]),
-                        max(current.bbox[2], candidate.bbox[2]),
-                        max(current.bbox[3], candidate.bbox[3]),
-                    )
-                    current = current.copy(
-                        bbox = unionBox,
-                        score = max(current.score, candidate.score),
-                    )
+                    if (iou >= iouThreshold || containment >= 0.70f || isSeamCollinear) {
+                        consumed[j] = true
+                        mergedAny = true
+                        // Merge into union bounding box
+                        val unionBox = intArrayOf(
+                            min(current.bbox[0], candidate.bbox[0]),
+                            min(current.bbox[1], candidate.bbox[1]),
+                            max(current.bbox[2], candidate.bbox[2]),
+                            max(current.bbox[3], candidate.bbox[3]),
+                        )
+                        current = current.copy(
+                            bbox = unionBox,
+                            score = max(current.score, candidate.score),
+                        )
+                    }
                 }
+                merged.add(current)
             }
-            merged.add(current)
+            working = merged
         }
 
-        return merged
+        return working
+    }
+
+    /**
+     * Runs line detection across sliding windows for tall webtoon strips so text lines
+     * are not crushed to sub-pixel height by resizing the entire strip into a single 960px frame.
+     */
+    fun detectTextLinesSliding(
+        bitmap: Bitmap,
+        detectFn: (Bitmap) -> List<eu.kanade.translation.engines.vision.ocr.TextLine>,
+    ): List<eu.kanade.translation.engines.vision.ocr.TextLine> {
+        if (!isTallImage(bitmap.width, bitmap.height)) {
+            return detectFn(bitmap)
+        }
+        val windows = calculateWindows(bitmap.width, bitmap.height)
+        val collected = ArrayList<eu.kanade.translation.engines.vision.ocr.TextLine>()
+        for (window in windows) {
+            val isFullImage = window.top == 0 && window.height == bitmap.height
+            val crop = if (isFullImage) {
+                bitmap
+            } else {
+                Bitmap.createBitmap(bitmap, 0, window.top, bitmap.width, window.height)
+            }
+            try {
+                val lines = detectFn(crop)
+                for (line in lines) {
+                    val b = line.bbox
+                    if (b.size < 4) continue
+                    val projected = intArrayOf(
+                        b[0],
+                        b[1] + window.top,
+                        b[2],
+                        min(bitmap.height, b[3] + window.top),
+                    )
+                    if (projected[2] > projected[0] && projected[3] > projected[1]) {
+                        collected.add(eu.kanade.translation.engines.vision.ocr.TextLine(projected, line.meanScore))
+                    }
+                }
+            } finally {
+                if (crop !== bitmap) crop.recycle()
+            }
+        }
+        if (collected.size <= 1) return collected
+        val sorted = collected.sortedByDescending { it.meanScore }
+        val kept = ArrayList<eu.kanade.translation.engines.vision.ocr.TextLine>(sorted.size)
+        for (candidate in sorted) {
+            val duplicate = kept.any { existing ->
+                val iou = BoxGeometry.iou(existing.bbox, candidate.bbox)
+                val inter = BoxGeometry.intersectionArea(existing.bbox, candidate.bbox)
+                val minArea = min(BoxGeometry.bboxArea(existing.bbox), BoxGeometry.bboxArea(candidate.bbox))
+                val containment = if (minArea > 0) inter.toFloat() / minArea.toFloat() else 0f
+                iou >= 0.50f || containment >= 0.75f
+            }
+            if (!duplicate) kept.add(candidate)
+        }
+        return kept
     }
 
     /**
@@ -255,7 +317,136 @@ object WebtoonSlidingDetector {
             }
         }
 
-        return allMasks
+        return mergeOverlappingMasks(allMasks, bitmap.width, bitmap.height)
+    }
+
+    /**
+     * Deduplicates and unions overlapping [BubbleMaskRle] instances emitted across
+     * sliding-window seams using only local bounding-box buffers (never full-page arrays).
+     */
+    internal fun mergeOverlappingMasks(
+        masks: List<BubbleMaskRle>,
+        pageWidth: Int,
+        pageHeight: Int,
+    ): List<BubbleMaskRle> {
+        if (masks.size <= 1) return masks
+        val consumed = BooleanArray(masks.size)
+        val merged = ArrayList<BubbleMaskRle>(masks.size)
+
+        for (i in masks.indices) {
+            if (consumed[i]) continue
+            consumed[i] = true
+            val group = mutableListOf(masks[i])
+            var ux1 = masks[i].bounds[0]
+            var uy1 = masks[i].bounds[1]
+            var ux2 = masks[i].bounds[2]
+            var uy2 = masks[i].bounds[3]
+
+            var expanded = true
+            while (expanded) {
+                expanded = false
+                for (j in i + 1 until masks.size) {
+                    if (consumed[j]) continue
+                    val candidate = masks[j]
+                    val cb = candidate.bounds
+                    val ix1 = max(ux1, cb[0])
+                    val iy1 = max(uy1, cb[1])
+                    val ix2 = min(ux2, cb[2])
+                    val iy2 = min(uy2, cb[3])
+                    if (ix2 <= ix1 || iy2 <= iy1) continue
+
+                    val interWithGroup = group.any { existing ->
+                        val eb = existing.bounds
+                        val ox1 = max(eb[0], cb[0])
+                        val oy1 = max(eb[1], cb[1])
+                        val ox2 = min(eb[2], cb[2])
+                        val oy2 = min(eb[3], cb[3])
+                        if (ox2 <= ox1 || oy2 <= oy1) return@any false
+                        val aPix = existing.overlapPixels(ox1, oy1, ox2, oy2)
+                        val bPix = candidate.overlapPixels(ox1, oy1, ox2, oy2)
+                        if (aPix == 0 || bPix == 0) return@any false
+                        val aArea = max(1, existing.overlapPixels(eb[0], eb[1], eb[2], eb[3]))
+                        val bArea = max(1, candidate.overlapPixels(cb[0], cb[1], cb[2], cb[3]))
+                        min(aPix, bPix).toFloat() / min(aArea, bArea).toFloat() >= 0.25f
+                    }
+                    if (interWithGroup) {
+                        consumed[j] = true
+                        group.add(candidate)
+                        ux1 = min(ux1, cb[0])
+                        uy1 = min(uy1, cb[1])
+                        ux2 = max(ux2, cb[2])
+                        uy2 = max(uy2, cb[3])
+                        expanded = true
+                    }
+                }
+            }
+
+            if (group.size == 1) {
+                merged.add(group[0])
+                continue
+            }
+
+            val localW = (ux2 - ux1).coerceAtLeast(1)
+            val localH = (uy2 - uy1).coerceAtLeast(1)
+            val localMask = ByteArray(localW * localH)
+            var bestScore = 0f
+            for (mask in group) {
+                bestScore = max(bestScore, mask.score)
+                for (r in mask.runs.indices step 2) {
+                    val runStart = mask.runs[r]
+                    val runEnd = runStart + mask.runs[r + 1]
+                    var cursor = runStart
+                    while (cursor < runEnd) {
+                        val row = cursor / pageWidth
+                        val rowEnd = (row + 1) * pageWidth
+                        val segEnd = min(runEnd, rowEnd)
+                        if (row in uy1 until uy2) {
+                            val colStart = max(ux1, cursor - row * pageWidth)
+                            val colEnd = min(ux2, segEnd - row * pageWidth)
+                            if (colEnd > colStart) {
+                                val dstRow = (row - uy1) * localW
+                                java.util.Arrays.fill(localMask, dstRow + (colStart - ux1), dstRow + (colEnd - ux1), 1.toByte())
+                            }
+                        }
+                        cursor = segEnd
+                    }
+                }
+            }
+
+            val runs = ArrayList<Int>()
+            for (ly in 0 until localH) {
+                val pageRowOffset = (uy1 + ly) * pageWidth + ux1
+                val srcRowOffset = ly * localW
+                var lx = 0
+                while (lx < localW) {
+                    if (localMask[srcRowOffset + lx] != 0.toByte()) {
+                        val start = pageRowOffset + lx
+                        var len = 0
+                        while (lx < localW && localMask[srcRowOffset + lx] != 0.toByte()) {
+                            len++
+                            lx++
+                        }
+                        runs.add(start)
+                        runs.add(len)
+                    } else {
+                        lx++
+                    }
+                }
+            }
+            if (runs.isNotEmpty()) {
+                merged.add(
+                    BubbleMaskRle(
+                        width = pageWidth,
+                        height = pageHeight,
+                        bounds = listOf(ux1, uy1, ux2, uy2),
+                        runs = runs,
+                        score = bestScore,
+                    ),
+                )
+            }
+        }
+
+        return merged
     }
 
     /**

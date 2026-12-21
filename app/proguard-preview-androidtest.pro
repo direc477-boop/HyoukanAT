@@ -46,3 +46,12 @@
 -keep class eu.kanade.translation.engines.runtime.onnx.PaddleOcrV6DetPaths { *; }
 -keep class eu.kanade.translation.engines.runtime.onnx.PaddleOcrV6SmallPaths { *; }
 -keep class eu.kanade.translation.engines.vision.detection.DetectionFusion { *; }
+-keep class ca.mpreg.imagedecoder.** { *; }
+-keep class eu.kanade.translation.engines.vision.webtoon.WebtoonSlidingDetector { *; }
+-keep class eu.kanade.translation.engines.vision.webtoon.WebtoonSlidingDetector$* { *; }
+-keep class eu.kanade.translation.engines.vision.ocr.Ocr48pxCtcEngine { *; }
+-keep class eu.kanade.translation.engines.vision.ocr.MangaOcrEngine { *; }
+-keep class eu.kanade.translation.engines.vision.ocr.MlKitRoiOcrEngine { *; }
+-keep class eu.kanade.translation.engines.coloring.FallbackColorizationEngine { *; }
+-keep class eu.kanade.translation.engines.coloring.MangaColorizationImageProcessing { *; }
+-keep class eu.kanade.translation.engines.coloring.ColorizationPostParams { *; }

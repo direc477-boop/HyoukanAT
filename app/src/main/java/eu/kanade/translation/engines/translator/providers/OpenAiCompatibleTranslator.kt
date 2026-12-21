@@ -259,9 +259,9 @@ abstract class OpenAiCompatibleTranslator(
                     val choices = root["choices"]?.jsonArray ?: continue
                     val firstChoice = choices.firstOrNull()?.jsonObject ?: continue
                     val deltaObj = firstChoice["delta"]?.jsonObject
-                    val content = deltaObj?.get("content")?.jsonPrimitive?.content
-                        ?: firstChoice["text"]?.jsonPrimitive?.content
-                        ?: firstChoice["message"]?.jsonObject?.get("content")?.jsonPrimitive?.content
+                    val content = deltaObj?.get("content")?.jsonPrimitive?.contentOrNull
+                        ?: firstChoice["text"]?.jsonPrimitive?.contentOrNull
+                        ?: firstChoice["message"]?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull
                     if (!content.isNullOrEmpty()) {
                         builder.append(content)
                     }

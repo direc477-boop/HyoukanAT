@@ -713,7 +713,8 @@ internal class ReaderTranslationController(
 
         for (targetPage in targets) {
             val pageKey = resolvePageKey(targetPage)
-            if (!autoColorizeInFlight.add(pageKey)) {
+            val inFlightKey = "${targetPage.chapter.chapter.id ?: targetPage.chapter.chapter.name}:$pageKey"
+            if (!autoColorizeInFlight.add(inFlightKey)) {
                 continue
             }
 
@@ -775,7 +776,7 @@ internal class ReaderTranslationController(
                 } catch (e: Throwable) {
                     logcat(LogPriority.WARN, e) { "Auto-colorize error on page $pageKey" }
                 } finally {
-                    autoColorizeInFlight.remove(pageKey)
+                    autoColorizeInFlight.remove(inFlightKey)
                 }
             }
         }

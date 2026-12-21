@@ -13,7 +13,8 @@ class BitmapPool private constructor(
     private val maxPoolSizePerSize: Int,
     private val maxTotalPoolSize: Int,
 ) {
-    private val pools = ConcurrentHashMap<String, ConcurrentLinkedQueue<Bitmap>>()
+    private val pools = LinkedHashMap<String, ArrayDeque<Bitmap>>()
+    private val lruOrder = ArrayDeque<String>()
     private val totalPoolSize = AtomicInteger(0)
     private val poolLock = ReentrantLock()
 
@@ -43,19 +44,27 @@ class BitmapPool private constructor(
 
     fun get(width: Int, height: Int): Bitmap {
         val sizeKey = "${width}x$height"
-        val pool = pools.getOrPut(sizeKey) { ConcurrentLinkedQueue() }
 
         return poolLock.withLock {
-            pool.poll()?.takeIf {
-                it.width == width && it.height == height
-            }?.also {
+            val pool = pools[sizeKey]
+            while (pool != null && pool.isNotEmpty()) {
+                val candidate = pool.removeFirst()
                 totalPoolSize.decrementAndGet()
-                it.eraseColor(Color.TRANSPARENT)
-            } ?: createBitmap(width, height)
+                lruOrder.remove(sizeKey)
+                if (pool.isEmpty()) {
+                    pools.remove(sizeKey)
+                }
+                if (!candidate.isRecycled && candidate.isMutable && candidate.width == width && candidate.height == height) {
+                    candidate.eraseColor(Color.TRANSPARENT)
+                    return@withLock candidate
+                }
+            }
+            createBitmap(width, height)
         }
     }
 
     fun put(bitmap: Bitmap) {
+        if (bitmap.isRecycled || !bitmap.isMutable) return
         val sizeKey = "${bitmap.width}x${bitmap.height}"
 
         poolLock.withLock {
@@ -64,15 +73,24 @@ class BitmapPool private constructor(
                 return@withLock
             }
 
-            if (totalPoolSize.get() >= maxTotalPoolSize) {
-                bitmap.recycle()
-                return@withLock
+            // Evict oldest pooled bitmap (LRU) instead of permanently starving fixed-size tensors.
+            while (totalPoolSize.get() >= maxTotalPoolSize && lruOrder.isNotEmpty()) {
+                val oldestKey = lruOrder.removeFirst()
+                val oldestQueue = pools[oldestKey]
+                val evicted = oldestQueue?.removeFirstOrNull()
+                if (oldestQueue != null && oldestQueue.isEmpty()) {
+                    pools.remove(oldestKey)
+                }
+                if (evicted != null) {
+                    totalPoolSize.decrementAndGet()
+                    if (!evicted.isRecycled) evicted.recycle()
+                }
             }
 
-            val pool = pools.getOrPut(sizeKey) { ConcurrentLinkedQueue() }
-
+            val pool = pools.getOrPut(sizeKey) { ArrayDeque() }
             if (pool.size < maxPoolSizePerSize) {
-                pool.offer(bitmap)
+                pool.addLast(bitmap)
+                lruOrder.addLast(sizeKey)
                 totalPoolSize.incrementAndGet()
             } else {
                 bitmap.recycle()
@@ -84,10 +102,12 @@ class BitmapPool private constructor(
         poolLock.withLock {
             pools.values.forEach { queue ->
                 while (queue.isNotEmpty()) {
-                    queue.poll()?.recycle()
+                    val bmp = queue.removeFirst()
+                    if (!bmp.isRecycled) bmp.recycle()
                 }
             }
             pools.clear()
+            lruOrder.clear()
             totalPoolSize.set(0)
         }
     }

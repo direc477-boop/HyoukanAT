@@ -37,6 +37,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import logcat.LogPriority
@@ -141,6 +143,16 @@ internal class TranslationProcessor(
     @Volatile
     var upscalingEngine: PageUpscalingEngine? = null
 
+    private val colorizationMutex = Mutex()
+
+    /** Closes a retired colorization engine only after any in-flight colorize() exits. */
+    suspend fun retireColorizationEngine(engine: PageColorizationEngine?) {
+        if (engine == null) return
+        colorizationMutex.withLock {
+            runCatching { engine.close() }
+        }
+    }
+
     /** The upscaling engine only when attached and the user gate is on. */
     fun activeUpscalingEngine(): PageUpscalingEngine? =
         upscalingEngine?.takeIf { translationPreferences?.translationUpscalingEnabled()?.get() == true }
@@ -163,6 +175,24 @@ internal class TranslationProcessor(
 
     fun setInpaintingHardwareOverride(override: InpaintingHardwareOverride) =
         requireEngineLane().setInpaintingHardwareOverride(override)
+
+    fun currentExpectedFingerprints(): eu.kanade.translation.processing.planning.BatchExpectedFingerprints? {
+        val lane = engineLane ?: return null
+        val prefs = translationPreferences ?: return null
+        val toLang = try {
+            eu.kanade.translation.model.TextTranslatorLanguage.fromPref(prefs.translateToLanguage())
+        } catch (_: Exception) {
+            return null
+        }
+        return PageDecode.batchExpectedFingerprints(
+            currentTranslatorSignature = lane.currentTranslatorSignature,
+            currentOcrModel = lane.currentOcrModel,
+            currentReadingOrder = lane.currentReadingOrder,
+            currentInpaintingMode = lane.currentInpaintingMode,
+            fromLang = lane.currentFromLang,
+            toLang = toLang,
+        )
+    }
 
     fun closeEngines() {
         // Attached (not detached) so a restart in the same session colorizes again.
@@ -251,6 +281,7 @@ internal class TranslationProcessor(
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (t: Throwable) {
+                            if (t is VirtualMachineError || t is ThreadDeath) throw t
                             coloringStatus = StageStatus.FAILED
                             coloringError = t.message ?: "Upscaling failed"
                         }
@@ -595,9 +626,24 @@ internal class TranslationProcessor(
             // Stable per-page seed: identical re-runs reproduce the identical
             // coloring instead of flickering between variations.
             val seed = stableSeed(pageKey)
-            val rawColored = coloringEngine.colorize(input, seed)
-            val bubbleRects = page.blocks.map { block ->
-                android.graphics.RectF(block.x, block.y, block.x + block.width, block.y + block.height)
+            val rawColored = colorizationMutex.withLock { coloringEngine.colorize(input, seed) }
+            val bubbleRects = page.blocks.mapNotNull { block ->
+                when {
+                    block.parentWidth > 0f && block.parentHeight > 0f ->
+                        android.graphics.RectF(
+                            block.parentX,
+                            block.parentY,
+                            block.parentX + block.parentWidth,
+                            block.parentY + block.parentHeight,
+                        )
+                    block.segmentationMask != null -> {
+                        val b = block.segmentationMask!!.bounds
+                        android.graphics.RectF(b[0].toFloat(), b[1].toFloat(), b[2].toFloat(), b[3].toFloat())
+                    }
+                    block.width > 0f && block.height > 0f ->
+                        android.graphics.RectF(block.x, block.y, block.x + block.width, block.y + block.height)
+                    else -> null
+                }
             }
             if (bubbleRects.isNotEmpty() && translationPreferences?.colorizationProtectPaperMargins()?.get() != false) {
                 val protected = MangaColorizationImageProcessing.suppressBubbleChroma(input, rawColored, bubbleRects)
@@ -845,6 +891,7 @@ internal class TranslationProcessor(
                         }
                         stageReporter?.invoke(TranslationStageSignal.FINISHING)
                     }
+                    handOffColoredBitmapForDisplay(page!!)
                     return@withTimeout ProcessResult.Success(page!!)
                 }
                 activeStage = "TRANSLATION"
@@ -898,6 +945,7 @@ internal class TranslationProcessor(
                 // persistence of the final record by the caller. Signal this so
                 // the status pill can distinguish last-mile latency.
                 stageReporter?.invoke(TranslationStageSignal.FINISHING)
+                handOffColoredBitmapForDisplay(page!!)
                 ProcessResult.Success(page!!)
             }
         } catch (cancelled: CancellationException) {
@@ -964,7 +1012,12 @@ internal class TranslationProcessor(
         block: suspend () -> T,
     ): T? {
         val engineLane = engineLane ?: return block()
-        if (!inFlightPageKeys.add(pageKey)) {
+        val scopedKey = when {
+            chapterId != null -> "$chapterId:$pageKey"
+            chapterName.isNotBlank() -> "$chapterName:$pageKey"
+            else -> pageKey
+        }
+        if (!inFlightPageKeys.add(scopedKey)) {
             onAdmissionFailure()
             return null
         }
@@ -985,7 +1038,7 @@ internal class TranslationProcessor(
                 permit.release()
             }
         } finally {
-            inFlightPageKeys.remove(pageKey)
+            inFlightPageKeys.remove(scopedKey)
         }
     }
 
@@ -995,7 +1048,12 @@ internal class TranslationProcessor(
 
     override fun close() {
         colorizationEngine?.let { engine -> runCatching { engine.close() } }
-        engineLane?.closeEngines()
-        nativeRunScope.cancel()
+        upscalingEngine?.let { engine -> runCatching { engine.close() } }
+        val lane = engineLane
+        if (lane != null) {
+            lane.closeEngines { nativeRunScope.cancel() }
+        } else {
+            nativeRunScope.cancel()
+        }
     }
 }

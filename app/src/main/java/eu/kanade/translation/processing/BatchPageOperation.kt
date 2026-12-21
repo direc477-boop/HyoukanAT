@@ -5,6 +5,7 @@ import eu.kanade.translation.coordinator.BatchTranslationCoordinator
 import eu.kanade.translation.engines.translator.TextTranslator
 import eu.kanade.translation.engines.vision.ocr.PageRecognitionEngine
 import eu.kanade.translation.model.PageTranslation
+import eu.kanade.translation.model.PageTranslationView
 import eu.kanade.translation.model.StageStatus
 import eu.kanade.translation.model.detachedCopy
 import eu.kanade.translation.model.isColorizeOnlyComplete
@@ -12,6 +13,7 @@ import eu.kanade.translation.model.isTextlessTerminal
 import eu.kanade.translation.model.toDraft
 import eu.kanade.translation.persistence.ChapterTranslationStore
 import eu.kanade.translation.persistence.PageWriteOrigin
+import eu.kanade.translation.processing.planning.BatchExpectedFingerprints
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -36,6 +38,7 @@ internal class BatchPageOperation(
     private val recognitionEngineProvider: () -> PageRecognitionEngine,
     private val translatorProvider: () -> TextTranslator,
     private val prepareEngines: suspend () -> Unit = {},
+    private val expectedFingerprintsProvider: (() -> BatchExpectedFingerprints?)? = null,
 ) {
 
     data class Progress(
@@ -174,7 +177,14 @@ internal class BatchPageOperation(
                 publish(progress, failProgress, onProgress)
                 return failProgress
             }
-            val decoded = processor.decodeImage(pageKey, { streamProvider(pageKey) }) { recognitionEngineProvider() }
+            val decoded = try {
+                processor.decodeImage(pageKey, { streamProvider(pageKey) }) { recognitionEngineProvider() }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (deferred: LowMemoryDecodeDeferredException) {
+                logcat(LogPriority.WARN, deferred) { "BatchColorizeOnly: deferred low-memory decode for $pageKey" }
+                null
+            }
             if (decoded == null) {
                 val err = "Failed to decode page image for $pageKey during colorize pass"
                 logcat(LogPriority.ERROR) { "BatchColorizeOnly: $err" }
@@ -222,11 +232,12 @@ internal class BatchPageOperation(
                     inpaintStatus = StageStatus.SKIPPED
                     originalImageFallback = true
                     updatedAt = System.currentTimeMillis()
+                    val currentColoringEngine = processor.activeColorizationEngine() ?: coloringEngine
                     val upscaler = processor.activeUpscalingEngine()
                     processor.colorize(
                         pageKey = pageKey,
                         page = this,
-                        coloringEngine = coloringEngine,
+                        coloringEngine = currentColoringEngine,
                         companionDir = if (upscaler != null) null else companionDir,
                         base = decoded.bitmap,
                         fromOriginal = true,
@@ -237,6 +248,7 @@ internal class BatchPageOperation(
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (t: Throwable) {
+                            if (t is VirtualMachineError || t is ThreadDeath) throw t
                             coloringStatus = StageStatus.FAILED
                             coloringError = t.message ?: "Upscaling failed"
                         }
@@ -297,10 +309,15 @@ internal class BatchPageOperation(
         val totalCount = orderedPageKeys.size
         val currentState = store.state.value
 
+        prepareEngines()
+        val expectedFingerprints = expectedFingerprintsProvider?.invoke()
+        val recognitionEngine = recognitionEngineProvider()
+        val translator = translatorProvider()
+
         // 1. Resume scan: identify already-completed pages from durable store
         val completedKeys = orderedPageKeys.filter { key ->
             val page = currentState[key]
-            page?.translationStatus == StageStatus.READY || page?.isTextlessTerminal == true
+            isTranslationReusable(page, expectedFingerprints, inpaintingEnabled)
         }.toSet()
 
         var completedCount = completedKeys.size
@@ -316,21 +333,27 @@ internal class BatchPageOperation(
             return finalProgress
         }
 
-        prepareEngines()
-        val recognitionEngine = recognitionEngineProvider()
-        val translator = translatorProvider()
-
         // 2. Full-Chapter OCR Barrier
         publish(progress, Progress(chapterKey, completedCount, totalCount, "OCR_BARRIER"), onProgress)
         val analyzedPages = LinkedHashMap<String, PageTranslation>()
 
         for (pageKey in remainingKeys) {
             val existing = store.state.value[pageKey]
-            if (existing != null && existing.ocrStatus == StageStatus.READY && existing.blocks.isNotEmpty()) {
+            val ocrMatches = expectedFingerprints == null ||
+                existing?.ocrFingerprint == null ||
+                existing.ocrFingerprint == expectedFingerprints.ocr
+            if (existing != null && existing.ocrStatus == StageStatus.READY && existing.blocks.isNotEmpty() && ocrMatches) {
                 // Reuse existing OCR blocks from store
                 analyzedPages[pageKey] = existing.toDraft()
             } else {
-                val decoded = processor.decodeImage(pageKey, { streamProvider(pageKey) }) { recognitionEngine }
+                val decoded = try {
+                    processor.decodeImage(pageKey, { streamProvider(pageKey) }) { recognitionEngine }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (deferred: LowMemoryDecodeDeferredException) {
+                    logcat(LogPriority.ERROR, deferred) { "BatchTranslationCoordinator: low-memory decode deferred for $pageKey" }
+                    null
+                }
                 if (decoded == null) {
                     val err = "Failed to decode page image for $pageKey during OCR pass"
                     logcat(LogPriority.ERROR) { err }
@@ -349,7 +372,11 @@ internal class BatchPageOperation(
 
                 val page = try {
                     processor.analyze(pageKey, decoded.bitmap, recognitionEngine).apply {
+                        originalImgWidth = decoded.originalWidth.toFloat()
+                        originalImgHeight = decoded.originalHeight.toFloat()
+                        decodeSampleSize = decoded.sampleSize
                         sourceFingerprint = decoded.sourceFingerprint
+                        ocrFingerprint = expectedFingerprints?.ocr
                     }
                 } finally {
                     processor.releaseDecoded(decoded)
@@ -408,6 +435,7 @@ internal class BatchPageOperation(
                     processor.translateBatch(chunkMap, translator)
 
                     for ((pageKey, translatedPage) in chunkMap) {
+                        translatedPage.translationFingerprint = expectedFingerprints?.translation
                         store.updatePageFromCurrentSnapshot(pageKey, "batch:translate") { translatedPage }
                         inpaintChannel.send(translatedPage)
                     }
@@ -421,11 +449,53 @@ internal class BatchPageOperation(
                     val pageKey = checkNotNull(translatedPage.sourceFileName)
 
                     if (inpaintingEnabled) {
-                        val decoded = processor.decodeImage(pageKey, { streamProvider(pageKey) }) { recognitionEngine }
+                        val decoded = try {
+                            processor.decodeImage(pageKey, { streamProvider(pageKey) }) { recognitionEngine }
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (deferred: LowMemoryDecodeDeferredException) {
+                            logcat(LogPriority.WARN, deferred) {
+                                "BatchTranslationCoordinator: low-memory decode deferred for inpaint on $pageKey; using original image fallback"
+                            }
+                            null
+                        }
                         if (decoded != null) {
+                            var alignedBitmap = decoded.bitmap
+                            var scaledTemp: android.graphics.Bitmap? = null
                             try {
-                                processor.inpaint(pageKey, decoded.bitmap, translatedPage, recognitionEngine, companionDir)
+                                val targetW = translatedPage.imgWidth.toInt()
+                                val targetH = translatedPage.imgHeight.toInt()
+                                if (targetW > 0 && targetH > 0 &&
+                                    (alignedBitmap.width != targetW || alignedBitmap.height != targetH)
+                                ) {
+                                    scaledTemp = try {
+                                        android.graphics.Bitmap.createScaledBitmap(alignedBitmap, targetW, targetH, true)
+                                    } catch (oom: OutOfMemoryError) {
+                                        logcat(LogPriority.ERROR, oom) {
+                                            "BatchTranslationCoordinator: OOM aligning bitmap for inpaint on $pageKey"
+                                        }
+                                        null
+                                    }
+                                    if (scaledTemp != null) {
+                                        alignedBitmap = scaledTemp
+                                    } else {
+                                        translatedPage.inpaintStatus = StageStatus.FAILED
+                                        translatedPage.inpaintError = "Out of memory aligning inpaint bitmap"
+                                        translatedPage.originalImageFallback = true
+                                    }
+                                }
+                                if (!translatedPage.originalImageFallback || scaledTemp != null ||
+                                    (targetW <= 0 || targetH <= 0 || (decoded.bitmap.width == targetW && decoded.bitmap.height == targetH))
+                                ) {
+                                    processor.inpaint(pageKey, alignedBitmap, translatedPage, recognitionEngine, companionDir)
+                                    if (translatedPage.inpaintStatus == StageStatus.READY) {
+                                        translatedPage.inpaintFingerprint = expectedFingerprints?.inpaint
+                                    }
+                                }
                             } finally {
+                                if (scaledTemp != null && scaledTemp !== decoded.bitmap && !scaledTemp.isRecycled) {
+                                    scaledTemp.recycle()
+                                }
                                 processor.releaseDecoded(decoded)
                             }
                         } else {
@@ -458,6 +528,7 @@ internal class BatchPageOperation(
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (t: Throwable) {
+                            if (t is VirtualMachineError || t is ThreadDeath) throw t
                             if (translatedPage.coloredBitmap != null) {
                                 translatedPage.coloringStatus = StageStatus.FAILED
                                 translatedPage.coloringError = t.message ?: "Upscaling failed"
@@ -497,6 +568,27 @@ internal class BatchPageOperation(
         val finalProgress = Progress(chapterKey, totalCount, totalCount, "COMPLETED", isFinished = true)
         publish(progress, finalProgress, onProgress)
         return finalProgress
+    }
+
+    private fun isTranslationReusable(
+        page: PageTranslationView?,
+        expected: BatchExpectedFingerprints?,
+        inpaintingEnabled: Boolean,
+    ): Boolean {
+        if (page == null) return false
+        val ocrMatches = expected == null || page.ocrFingerprint == null || page.ocrFingerprint == expected.ocr
+        if (page.isTextlessTerminal) return ocrMatches
+        if (page.translationStatus != StageStatus.READY) return false
+        if (page.blocks.any { it.text.isNotBlank() && it.translation.isBlank() }) return false
+        val translationMatches = expected == null ||
+            page.translationFingerprint == null ||
+            page.translationFingerprint == expected.translation
+        val inpaintMatches = !inpaintingEnabled ||
+            page.originalImageFallback ||
+            expected == null ||
+            page.inpaintFingerprint == null ||
+            page.inpaintFingerprint == expected.inpaint
+        return ocrMatches && translationMatches && inpaintMatches
     }
 
     private fun publish(

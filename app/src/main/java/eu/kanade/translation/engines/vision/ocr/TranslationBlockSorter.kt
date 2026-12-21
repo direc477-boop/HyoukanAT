@@ -46,10 +46,35 @@ object TranslationBlockSorter {
         fromLang: TextRecognizerLanguage,
         readingOrder: TranslationReadingOrder,
     ): List<TranslationBlock> {
-        if (blocks.isEmpty()) return emptyList()
+        if (blocks.size <= 1) return blocks
 
+        val isRtl = when (readingOrder) {
+            TranslationReadingOrder.RTL_MANGA -> true
+            TranslationReadingOrder.LTR_COMIC -> false
+            TranslationReadingOrder.AUTO -> fromLang == TextRecognizerLanguage.JAPANESE
+        }
+        return xyCutSort(blocks, isRtl)
+    }
+
+    private fun xyCutSort(blocks: List<TranslationBlock>, isRtl: Boolean): List<TranslationBlock> {
+        if (blocks.size <= 1) return blocks
+        val rects = blocks.map { floatArrayOf(it.x, it.y, it.x + maxOf(1f, it.width), it.y + maxOf(1f, it.height)) }
+        val indices = blocks.indices.toList()
+
+        // Prefer splitting by widest horizontal gutter (top-to-bottom), then vertical gutter (RTL/LTR).
+        ReadingOrderSorter.widestGutterSplit(rects, indices, 'y')?.let { (top, bottom) ->
+            return xyCutSort(top.map { blocks[it] }, isRtl) + xyCutSort(bottom.map { blocks[it] }, isRtl)
+        }
+        ReadingOrderSorter.widestGutterSplit(rects, indices, 'x')?.let { (left, right) ->
+            return if (isRtl) {
+                xyCutSort(right.map { blocks[it] }, isRtl) + xyCutSort(left.map { blocks[it] }, isRtl)
+            } else {
+                xyCutSort(left.map { blocks[it] }, isRtl) + xyCutSort(right.map { blocks[it] }, isRtl)
+            }
+        }
+
+        // Fallback for mutually overlapping blocks with no clean gutter cut.
         val topToBottom = blocks.sortedBy { it.y }
-
         val rows = mutableListOf<MutableList<TranslationBlock>>()
         var currentRow = mutableListOf<TranslationBlock>()
 
@@ -59,8 +84,6 @@ object TranslationBlockSorter {
             } else {
                 val lastBlock = currentRow.last()
                 val avgY = currentRow.map { it.y }.average()
-
-                // Same row if blocks vertically overlap, or Y is near the row's average Y.
                 val overlap = maxOf(
                     0f,
                     minOf(lastBlock.y + lastBlock.height, block.y + block.height) - maxOf(lastBlock.y, block.y),
@@ -75,18 +98,11 @@ object TranslationBlockSorter {
         }
         if (currentRow.isNotEmpty()) rows.add(currentRow)
 
-        // 3. Sort each row horizontally
-        val isRtl = when (readingOrder) {
-            TranslationReadingOrder.RTL_MANGA -> true
-            TranslationReadingOrder.LTR_COMIC -> false
-            TranslationReadingOrder.AUTO -> fromLang == TextRecognizerLanguage.JAPANESE
-        }
         rows.forEach { row ->
             row.sortWith { a, b ->
                 if (isRtl) b.x.compareTo(a.x) else a.x.compareTo(b.x)
             }
         }
-
         return rows.flatten()
     }
 }

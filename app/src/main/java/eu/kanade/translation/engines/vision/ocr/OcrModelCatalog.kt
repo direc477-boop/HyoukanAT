@@ -37,12 +37,7 @@ object OcrModelCatalog {
         Entry(
             model = OcrModel.OCR_48PX_CTC,
             label = "OCR 48px CTC (Manga)",
-            supportedLanguages = setOf(
-                TextRecognizerLanguage.JAPANESE,
-                TextRecognizerLanguage.CHINESE,
-                TextRecognizerLanguage.KOREAN,
-                TextRecognizerLanguage.ENGLISH,
-            ),
+            supportedLanguages = emptySet(),
         ),
         Entry(
             model = OcrModel.MANGAOCR,
@@ -104,8 +99,8 @@ object OcrModelCatalog {
     private fun priority(model: OcrModel, language: TextRecognizerLanguage): Int {
         return when {
             model == defaultFor(language) -> 0
-            model == OcrModel.PADDLEOCR_V6_SMALL -> 1
-            model == OcrModel.OCR_48PX_CTC -> 2
+            model == OcrModel.OCR_48PX_CTC -> 1
+            model == OcrModel.PADDLEOCR_V6_SMALL -> 2
             else -> 3
         }
     }

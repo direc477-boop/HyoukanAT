@@ -39,19 +39,7 @@ open class OpenRouterTranslator(
     override fun analysisEndpointUrl(): String = "https://openrouter.ai/api/v1/chat/completions"
     override fun analysisHeaders(): Map<String, String> = mapOf("Authorization" to "Bearer $apiKey")
 
-    override suspend fun translate(pages: MutableMap<String, PageTranslation>) {
-        val linkedPages = LinkedHashMap(pages)
-        val blockCount = linkedPages.values.sumOf { it.blocks.size }
-        val chunk = TranslationContextChunk(
-            pages = linkedPages,
-            blockCount = blockCount,
-            rollingContext = "",
-            estimatedPromptTokens = 0,
-            maxOutputTokens = maxOutputToken,
-            protocol = ContextualRequestProtocol.LEGACY,
-        )
-        translateContextual(chunk)
-    }
+    override val maxOutputTokensLimit: Int get() = maxOutputToken
 
     override suspend fun translateContextualStructured(chunk: TranslationContextChunk): ContextualTranslationBatch {
         return parseContextualCompletion(
@@ -106,6 +94,8 @@ open class OpenRouterTranslator(
                     envelopeId = ShortHash.hash(prompt),
                 )
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             logcat { "event=provider_failure backend=openrouter stage=prompt error=${e::class.java.simpleName}" }
             ""

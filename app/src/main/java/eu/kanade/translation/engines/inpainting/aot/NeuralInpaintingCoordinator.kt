@@ -566,15 +566,14 @@ class NeuralInpaintingCoordinator(
             delegateAvailable = freeTextNeuralFill != null,
             onnxInitialized = isInitialized(),
         )
-        val canDelegateUncoveredBubbles = freeTextRoute == FreeTextRoute.NEURAL_DELEGATE
-        val uncoveredForNeuralDelegate = mutableListOf<IntArray>()
+        val uncoveredForDelegate = mutableListOf<IntArray>()
 
         result = inpaintReportBubbles(
             image = result,
             boxes = bubbleTextBoxes,
             blocks = blocks,
             dispatch = dispatch,
-            uncoveredDelegateOut = if (canDelegateUncoveredBubbles) uncoveredForNeuralDelegate else null,
+            uncoveredDelegateOut = uncoveredForDelegate,
         )
 
         if (freeTextRoute == FreeTextRoute.NEURAL_DELEGATE) {
@@ -583,11 +582,11 @@ class NeuralInpaintingCoordinator(
             // captions or outer text lines clipped by mask erosion) into one
             // neural pass (Hayai Inpaint Nano / LiteRT).
             val delegate = requireNotNull(freeTextNeuralFill)
-            val fallbackBoxes = if (uncoveredForNeuralDelegate.isNotEmpty()) {
+            val fallbackBoxes = if (uncoveredForDelegate.isNotEmpty()) {
                 if (paddleDetector != null) {
-                    refineFreeTextGroups(result, uncoveredForNeuralDelegate).groups.flatten()
+                    refineFreeTextGroups(result, uncoveredForDelegate).groups.flatten()
                 } else {
-                    uncoveredForNeuralDelegate.map { it.copyOf() }
+                    uncoveredForDelegate.map { it.copyOf() }
                 }
             } else {
                 emptyList()
@@ -606,9 +605,9 @@ class NeuralInpaintingCoordinator(
                     result = filled
                     lastAcceptedRoute = "free_text_delegate"
                 } else {
-                    if (uncoveredForNeuralDelegate.isNotEmpty()) {
+                    if (uncoveredForDelegate.isNotEmpty()) {
                         lastRunDegraded = true
-                        result = inpaintReportFreeTextFast(result, uncoveredForNeuralDelegate, reason = "neural_delegate_failed")
+                        result = inpaintReportFreeTextFast(result, uncoveredForDelegate, reason = "neural_delegate_failed")
                     }
                     for (group in freeTextGroups) {
                         result = inpaintReportFreeTextFast(result, group, reason = "neural_delegate_failed")
@@ -616,14 +615,31 @@ class NeuralInpaintingCoordinator(
                 }
             }
         } else {
-            for (group in freeTextGroups) {
+            val fallbackGroups = if (uncoveredForDelegate.isNotEmpty()) {
+                lastRunDegraded = true
+                if (paddleDetector != null) {
+                    refineFreeTextGroups(result, uncoveredForDelegate).groups
+                } else {
+                    listOf(uncoveredForDelegate)
+                }
+            } else {
+                emptyList()
+            }
+            val combinedGroups = freeTextGroups + fallbackGroups
+            for (group in combinedGroups) {
                 if (group.isEmpty()) continue
                 when (freeTextRoute) {
                     FreeTextRoute.NEURAL_ONNX -> result = inpaintReportFreeTextNeural(result, group)
                     FreeTextRoute.CLASSICAL -> result = inpaintReportFreeTextFast(
                         result,
                         group,
-                        reason = if (!dispatchNeuralFreeText) "fast_mode" else "no_neural_session",
+                        reason = if (group in fallbackGroups) {
+                            "uncovered_bubble_fallback"
+                        } else if (!dispatchNeuralFreeText) {
+                            "fast_mode"
+                        } else {
+                            "no_neural_session"
+                        },
                     )
                     else -> Unit
                 }
@@ -744,21 +760,51 @@ class NeuralInpaintingCoordinator(
         val h = image.height
         val mask = ByteArray(w * h)
 
-        // Rasterize the supplied segmentation masks and erode them within
-        // component bounds so the bubble contour stroke is never erased.
+        // Rasterize and erode each supplied segmentation mask inside its own local
+        // bounding box to avoid full-page double-buffer allocations on webtoons.
         val blocksWithSegMask = blocks?.filter { it.segmentationMask != null } ?: emptyList()
         if (blocksWithSegMask.isNotEmpty()) {
-            val rawSegMask = ByteArray(w * h)
-            val boundsList = ArrayList<List<Int>>(blocksWithSegMask.size)
+            val seenMasks = HashSet<eu.kanade.translation.model.BubbleMaskRle>()
             for (block in blocksWithSegMask) {
                 val seg = block.segmentationMask ?: continue
-                seg.rasterizeOnto(rawSegMask)
-                boundsList.add(seg.bounds)
-            }
-            val erodedSegMask = erodeBinaryMask(rawSegMask, w, h, boundsList, BUBBLE_SEG_MASK_EROSION)
-            for (i in mask.indices) {
-                if (erodedSegMask[i] != 0.toByte()) {
-                    mask[i] = 1
+                if (!seenMasks.add(seg)) continue
+                val bx1 = seg.bounds[0].coerceIn(0, w)
+                val by1 = seg.bounds[1].coerceIn(0, h)
+                val bx2 = seg.bounds[2].coerceIn(bx1, w)
+                val by2 = seg.bounds[3].coerceIn(by1, h)
+                val bw = bx2 - bx1
+                val bh = by2 - by1
+                if (bw <= 0 || bh <= 0) continue
+
+                val localRaw = ByteArray(bw * bh)
+                for (r in seg.runs.indices step 2) {
+                    val runStart = seg.runs[r]
+                    val runEnd = runStart + seg.runs[r + 1]
+                    var cursor = runStart
+                    while (cursor < runEnd) {
+                        val row = cursor / w
+                        val rowEnd = (row + 1) * w
+                        val segEnd = minOf(runEnd, rowEnd)
+                        if (row in by1 until by2) {
+                            val colStart = maxOf(bx1, cursor - row * w)
+                            val colEnd = minOf(bx2, segEnd - row * w)
+                            if (colEnd > colStart) {
+                                val dstRow = (row - by1) * bw
+                                java.util.Arrays.fill(localRaw, dstRow + (colStart - bx1), dstRow + (colEnd - bx1), 1.toByte())
+                            }
+                        }
+                        cursor = segEnd
+                    }
+                }
+                val localEroded = erodeBinaryMask(localRaw, bw, bh, listOf(listOf(0, 0, bw, bh)), BUBBLE_SEG_MASK_EROSION)
+                for (ly in 0 until bh) {
+                    val srcRow = ly * bw
+                    val dstRow = (by1 + ly) * w + bx1
+                    for (lx in 0 until bw) {
+                        if (localEroded[srcRow + lx] != 0.toByte()) {
+                            mask[dstRow + lx] = 1
+                        }
+                    }
                 }
             }
         }
@@ -812,11 +858,25 @@ class NeuralInpaintingCoordinator(
                 val coverage = coveredPixels.toFloat() / boxArea.toFloat()
                 if (coverage < BUBBLE_MASK_COVERAGE_THRESHOLD) {
                     uncoveredDelegateOut.add(box)
-                    // Avoid double-filling (median + neural) on low-coverage boxes handed off to neural delegate.
-                    for (y in y1 until y2) {
-                        val rowOffset = y * w
-                        for (x in x1 until x2) {
-                            mask[rowOffset + x] = 0
+                    // Clear the overlapping region AND any matching segmentation bounds so
+                    // no hollow mask ring remains to diffuse dark glyph ink before delegation.
+                    val matchingSegBounds = blocks
+                        ?.mapNotNull { it.segmentationMask?.bounds }
+                        ?.filter { sb -> sb[0] < x2 && sb[2] > x1 && sb[1] < y2 && sb[3] > y1 }
+                        .orEmpty()
+                    if (matchingSegBounds.isNotEmpty()) {
+                        for (sb in matchingSegBounds) {
+                            val cx1 = sb[0].coerceIn(0, w)
+                            val cy1 = sb[1].coerceIn(0, h)
+                            val cx2 = sb[2].coerceIn(cx1, w)
+                            val cy2 = sb[3].coerceIn(cy1, h)
+                            for (y in cy1 until cy2) {
+                                java.util.Arrays.fill(mask, y * w + cx1, y * w + cx2, 0.toByte())
+                            }
+                        }
+                    } else {
+                        for (y in y1 until y2) {
+                            java.util.Arrays.fill(mask, y * w + x1, y * w + x2, 0.toByte())
                         }
                     }
                 }
@@ -836,7 +896,7 @@ class NeuralInpaintingCoordinator(
                 return image
             }
 
-            var anyNeuralFailure = false
+            val failedTiles = mutableListOf<IntArray>()
             var neuralTileCount = 0
             val maxCropSide = minOf(InpaintPadOps.SIZE, w, h)
             val tileSide = minOf(REPORT_BUBBLE_TILE_SIZE, maxCropSide)
@@ -875,7 +935,7 @@ class NeuralInpaintingCoordinator(
                             logTag = "bubble",
                         )
                     if (candidate == null) {
-                        anyNeuralFailure = true
+                        failedTiles.add(tile)
                         continue
                     }
                     compositeNeuralTile(image, candidate, localMask, crop, side)
@@ -883,16 +943,30 @@ class NeuralInpaintingCoordinator(
                 }
             }
 
-            if (anyNeuralFailure) {
-                // Neural failed (delegate unavailable, session error, or
-                // memory gate): the specified fallback is the solid median
-                // blend â€” never an OpenCV NS catch-up.
-                inpaintBubbleMedian(image, mask, w, h)
+            if (failedTiles.isNotEmpty()) {
+                // Only fall back to median blend for tiles whose neural pass failed,
+                // preserving already-succeeded neural clusters intact.
+                val failedMask = ByteArray(w * h)
+                for (ft in failedTiles) {
+                    val fx1 = ft[0].coerceIn(0, w)
+                    val fy1 = ft[1].coerceIn(0, h)
+                    val fx2 = ft[2].coerceIn(fx1, w)
+                    val fy2 = ft[3].coerceIn(fy1, h)
+                    for (y in fy1 until fy2) {
+                        val rowOffset = y * w
+                        for (x in fx1 until fx2) {
+                            if (mask[rowOffset + x] != 0.toByte()) {
+                                failedMask[rowOffset + x] = 1
+                            }
+                        }
+                    }
+                }
+                inpaintBubbleMedian(image, failedMask, w, h)
                 lastRunDegraded = true
                 lastBubbleRoute = if (partialMasks) "neural_median_fallback_partial_masks" else "neural_median_fallback"
                 logcat(LogPriority.WARN) {
                     "[inpaint] bubble_route=$lastBubbleRoute clusters=${clusters.size} " +
-                        "tiles=$neuralTileCount dispatch=$dispatch"
+                        "tiles=$neuralTileCount failedTiles=${failedTiles.size} dispatch=$dispatch"
                 }
             } else {
                 lastBubbleRoute = if (partialMasks) "neural_partial_masks" else "neural"
@@ -977,10 +1051,38 @@ class NeuralInpaintingCoordinator(
     }
 
     private fun inpaintBubbleMedian(image: Bitmap, mask: ByteArray, width: Int, height: Int) {
-        val pixels = IntArray(width * height)
-        image.getPixels(pixels, 0, width, 0, 0, width, height)
-        BubbleMedianDiffusionFill.fillAndBlend(pixels, mask, width, height, REPORT_BUBBLE_SMOOTH_PASSES, BUBBLE_MEDIAN_FEATHER_PX)
-        image.setPixels(pixels, 0, width, 0, 0, width, height)
+        val clusters = InpaintBoxGeometry.componentClusters(mask, width, height)
+        if (clusters.isEmpty()) return
+        val pad = 16
+        for (cluster in clusters) {
+            val cx1 = (cluster[0] - pad).coerceIn(0, width)
+            val cy1 = (cluster[1] - pad).coerceIn(0, height)
+            val cx2 = (cluster[2] + pad).coerceIn(cx1, width)
+            val cy2 = (cluster[3] + pad).coerceIn(cy1, height)
+            val cw = cx2 - cx1
+            val ch = cy2 - cy1
+            if (cw <= 0 || ch <= 0) continue
+
+            val subMask = ByteArray(cw * ch)
+            var hasMasked = false
+            for (ly in 0 until ch) {
+                val srcRow = (cy1 + ly) * width + cx1
+                val dstRow = ly * cw
+                for (lx in 0 until cw) {
+                    val m = mask[srcRow + lx]
+                    if (m != 0.toByte()) {
+                        subMask[dstRow + lx] = m
+                        hasMasked = true
+                    }
+                }
+            }
+            if (!hasMasked) continue
+
+            val subPixels = IntArray(cw * ch)
+            image.getPixels(subPixels, 0, cw, cx1, cy1, cw, ch)
+            BubbleMedianDiffusionFill.fillAndBlend(subPixels, subMask, cw, ch, REPORT_BUBBLE_SMOOTH_PASSES, BUBBLE_MEDIAN_FEATHER_PX)
+            image.setPixels(subPixels, 0, cw, cx1, cy1, cw, ch)
+        }
     }
 
     private fun compositeNeuralTile(

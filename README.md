@@ -39,11 +39,11 @@ This independent fork is not affiliated with or endorsed by Houri, TachiyomiATVi
 - **RT-DETR + NPU Detection Fusion (`DetectionFusion`)**:
   - Demotes INT8 RT-DETR (`detector-v4-s_int8.onnx`) and ONNX PaddleDet from `QUALCOMM_QNN_GPU` to `CPU_XNNPACK` to prevent QNN GPU numerical degradation.
   - Fuses RT-DETR detections with NPU **YOLO11 bubble masks** and **PaddleOCR text lines**, respecting **panel** and **bubble** boundaries to prevent cross-panel over-merging while filtering isolated single-line SFX noise.
-- **Multi-Engine OCR**:
-  - **MangaOCR** (ONNX, prioritized default for Japanese vertical manga)
-  - **PaddleOCR v6 small** (LiteRT GPU across 5 width buckets 160–1600 + ONNX fallback with R8 ProGuard protection for `PaddleOcrV6BatchExecutor`)
-  - **OCR 48px CTC INT8** (ONNX)
-  - **ML Kit OCR**
+- **Multi-Engine OCR** (`OcrModelCatalog`):
+  - **MangaOCR** (ONNX CPU, prioritized default for Japanese vertical manga)
+  - **OCR 48px CTC** (ONNX INT8 CPU with `+24 px` right-edge padding to prevent trailing character clipping + optional **LiteRT FP16 CPU `litert_xnnpack`** static-width buckets `192/384/768/1536` via `scripts/converters/convert_ocr48px_litert.py`). Configured as the **primary additional option for Japanese** and **secondary option across all 12 OCR languages** (`alphabet-all-v5.txt`, 19,264 tokens).
+  - **PaddleOCR v6 small** (LiteRT GPU across 5 width buckets 160–1600 + ONNX fallback with R8 ProGuard protection for `PaddleOcrV6BatchExecutor`; supports Chinese, Japanese, and English)
+  - **ML Kit OCR** (default across all non-Japanese languages)
 - **Automatic Script Detection**: detects page script (`ScriptLanguageDetector`) both for translation and for `AUTO` reading order (`RTL` vs `LTR`), so untagged Japanese titles (without `[Japanese]` in the folder name) still get proper manga RTL panel ordering.
 
 ### Translation, Inpainting & Typesetting
@@ -70,7 +70,7 @@ This independent fork is not affiliated with or endorsed by Houri, TachiyomiATVi
 | **Text Line Detection** | `manga_det_960_fp16.tflite` (PaddleDet) | **LiteRT NPU** (Qualcomm / MediaTek) | `det/inference.onnx` (`CPU_XNNPACK`) |
 | **OCR (JP Default)** | `encoder.onnx` + `decoder_init/step.onnx` (MangaOCR) | ONNX CPU | — |
 | **OCR (Multi-lang)** | `manga_rec_{160..1600}_fp16.tflite` (PaddleOCR v6) | LiteRT GPU | `inference.onnx` (ONNX CPU) |
-| **OCR (Alt)** | `mit48pxctc_ocr_int8.onnx` / ML Kit OCR | ONNX CPU / ML Kit | — |
+| **OCR (Alt / Secondary)** | `mit48pxctc_ocr_int8.onnx` / ML Kit OCR | ONNX CPU (`+24 px` pad) / ML Kit | Optional LiteRT FP16 CPU (`models/ocr-48px-ctc/litert/`) |
 | **Inpainting** | `manga_lama_fused_fp16.tflite` / `aot_512_regen_gap_fp16.tflite` | LiteRT GPU + flat bypass | LiteRT CPU → Classical `FAST` |
 | **Colorization** | `manga_colorize_litert_npu_w8a8.tflite` | **LiteRT NPU** (Qualcomm / MediaTek) | `manga_colorize_litert_w8a8.tflite` / `manga_colorize_int8.onnx` |
 | **Offline NMT (Optional)** | Fumeto | On-demand download (`SHA-256`) | Optional `-PincludeFumeto=true` |
@@ -94,6 +94,9 @@ Measured on-device on a **Redmi Note 13 Pro 5G** (`Xiaomi 2312DRA50G`, **Snapdra
 | **YOLO Panel Detection** | **LiteRT NPU** (`litert_npu_qualcomm`) | ~0.39 s |
 | **PaddleOCR v6 Line Detection (960)** | **LiteRT NPU** (`litert_npu_qualcomm`) | ~0.48 s |
 | **YOLO11 Bubble Segmentation** | **LiteRT NPU** (`litert_npu_qualcomm`) | ~0.65 s |
+| **PaddleOCR v6 Recognition (EN / JP / ZH)** | LiteRT GPU (`litert_gpu_delegate`, 30-page trilingual avg) | ~1.17 – 1.55 s |
+| **MangaOCR Recognition (JP)** | ONNX CPU (10-page JP avg) | ~2.61 s |
+| **OCR 48px CTC INT8 (ZH / EN / JP)** | ONNX CPU (`+24 px` pad, 30-page trilingual avg) | ~5.39 – 10.17 s |
 | **Manga Colorization W8A8 (512×768)** | **LiteRT NPU** (`litert_npu_qualcomm`, 30-page avg) | ~1.13 – 1.23 s |
 | **Inpainting — Classical `FAST`** | CPU (`BubbleMedianDiffusion` + Telea) | ~2.86 s |
 | **Inpainting — AOT-GAN 512 FP16** | LiteRT GPU (+ flat-bubble bypass) | ~6.37 s |

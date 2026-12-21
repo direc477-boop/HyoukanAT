@@ -10,7 +10,51 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Fixed` - for any bug fixes.
 - `Other` - for technical stuff.
 
-## [Unreleased]
+## [HyoukanAT / HouriATVibe — Post-Merge Changelog]
+
+All notable changes since the fork merge of **[Houri](https://github.com/PineappleTwilight/komikku-pineapple)** (`v1.25.3`) and **[TachiyomiATVibe](https://github.com/KimreneOuk/TachiyomiATVibe)**.
+
+### [2026-12-21] — OCR 48px CTC Improvements, LiteRT FP16 CPU Backend & v2 Pipeline Hardening (`fe5f829`)
+#### Added
+- **OCR 48px CTC LiteRT FP16 CPU backend (`litert_xnnpack`)**: added `initializeLiteRt(...)`, `Ocr48pxCtcTiming`, and automatic LiteRT detection/loading in `Ocr48pxCtcEngine`, `OnnxModelStore` (`ensureOcr48pxCtcLiteRt`), and `RoiPageRecognitionEngine` with automatic fallback to ONNX INT8 CPU.
+- **Deterministic Flex-free LiteRT converter**: added `scripts/converters/convert_ocr48px_litert.py` to prune unused `color_values`, fold static width buckets (`192/384/768/1536`) with `onnxslim`, replace `Erf` with Abramowitz–Stegun native TFLite ops (0 Flex ops), and export FP16 `.tflite` models with verified `>= 0.99999` cosine similarity vs FP32.
+- **Unit test coverage**: expanded `Ocr48pxCtcEngineTest` (9/9 passing) and `OcrModelCatalogTest` (6/6 passing) covering NHWC BGR packing, right-edge padding, bucket selection, and updated OCR language priority.
+
+#### Changed
+- **OCR Model Catalog (`OcrModelCatalog`)**:
+  - **Japanese**: **MangaOCR** remains the default, with **OCR 48px CTC** promoted to the primary additional option (ahead of PaddleOCR v6 small and ML Kit).
+  - **All other 11 OCR languages** (Chinese, Korean, English, Spanish, Portuguese, Indonesian, French, German, Italian, Vietnamese, Russian): **OCR 48px CTC** is now exposed as the secondary option alongside ML Kit.
+
+#### Improved
+- **OCR 48px CTC ONNX INT8 CPU**: added `+24 px` right-edge pixel padding (`ONNX_RIGHT_PAD_PX = 24`) in both single-line and batched inference to eliminate trailing character clipping (on-device Snapdragon 7s Gen 2 exact match vs FP16 jumped from `15.0%` to `58.8%` with `+9.5 ms` overhead).
+- **Webtoon & OCR Pipeline**: hardened `WebtoonSlidingDetector`, `RoiPageRecognitionEngine`, `TranslationBlockSorter`, `ReadingOrderSorter`, `VerticalLineOcr`, and `OcrTextFilter`.
+- **Inpainting & Colorization**: improved `NeuralInpaintingCoordinator`, `LiteRTMangaInpaintingEngine`, `PageColorDetector`, `FfdnetDenoiserEngine`, `MangaColorizationImageProcessing`, `LiteRtMangaColorizationEngine`, and `NpuMangaColorizationEngine`.
+- **Translation Providers & Processing**: refined `FumetoTranslateEngine`, `AiTranslator`, `DeepLTranslator`, `GeminiTranslator`, `DeepSeekTranslator`, `OpenRouterTranslator`, `LmStudioTranslator`, `MLKitTranslator`, `ProviderRequestGovernor`, `BatchPageOperation`, `EngineLane`, `TranslationProcessor`, `WebGpuTranslation`, and `BitmapPool`.
+
+### [2026-12-17] — Automated LiteRT NPU/GPU Model Provisioning & CI (`38141e7` – `9719994`)
+#### Added
+- **Automated LiteRT NPU/GPU provisioning**: `scripts/fetch_models.py` and `scripts/models.manifest` now automatically fetch and SHA-256 verify all 4 LiteRT NPU/GPU models (`panel_detector_fp16.tflite`, `bubble_segmenter_fp16.tflite`, `manga_colorize_litert_w8a8.tflite`, `manga_colorize_litert_npu_w8a8.tflite`) from the `litert-npu-models-v1` release.
+- **Deterministic OCR 48px CTC INT8 converter**: added `scripts/converters/convert_ocr48px_int8.py` to strip redundant initializer `Identity` wrappers from `banned404/mit48pxctc-ocr-onnx` and apply deterministic `QUInt8` dynamic quantization.
+
+#### Fixed
+- **CI workflows**: surfaced `fetch_models.py` stdout/stderr during model provisioning and fixed `SIGNING_KEY` availability checks via step outputs.
+
+### [2026-12-14] — Initial Merge: Houri + TachiyomiATVibe (`09c3ae0`, `8861cea`)
+#### Added
+- **Unified Fork Architecture**: merged **Houri** (Vulkan WebGPU reader, full EPUB/novel reader, subcategories, smart categories, extra trackers, FlareSolverr, SQLCipher-capable DB) with **TachiyomiATVibe** (2-layer on-device manga translation, OCR, inpainting, and colorization pipeline).
+- **LiteRT 2.3.2 & Qualcomm/MediaTek NPU Acceleration**: integrated Google AI Edge LiteRT 2.3.2 (`litert`, `litert-gpu`, `litert-npu-qualcomm`, `litert-npu-mediatek`) and Qualcomm QNN Runtime 2.52.0 with automatic SoC detection (`DeviceCapability`) and on-disk compiled-model caching for:
+  - Manga Colorization W8A8 (`512×768`, ~1.13–1.23 s/page on Snapdragon 7s Gen 2)
+  - PaddleOCR v6 Line Detector 960 FP16
+  - YOLO Panel Detector FP16
+  - YOLO11 Bubble Segmenter FP16
+- **Multi-Model `DetectionFusion` & Script Detection**: fused RT-DETR (`CPU_XNNPACK`, demoted from QNN GPU to avoid numerical degradation) with NPU YOLO11 bubble masks, PaddleOCR lines, and panel boundaries; added automatic script detection (`ScriptLanguageDetector`) for translation and `AUTO` RTL/LTR reading order.
+- **Neural Inpainting & Oval Typesetting**: added LiteRT GPU **Manga LaMa FP16** and **AOT-GAN 512 FP16** with flat-bubble fast-fill bypass (`PushPullGradient`), classical `FAST` fallback (`BubbleMedianDiffusionFill` + OpenCV Telea), and oval `BubbleMaskRle` wrapping (`TextLayoutPlanner.fitTextInMask`).
+- **On-Demand Fumeto & Format Support**: excluded Fumeto from the default APK (~495 MB `arm64-v8a` preview) with SHA-256 on-demand download (`FumetoModelDownloader`) or optional `-PincludeFumeto=true`; added native AVIF/JXL/HEIF decoding fallback via libvips in translation and WebGPU.
+- **Documentation & Benchmarks**: documented compatible Qualcomm/MediaTek NPU SoCs, minimum/recommended requirements, model inventory (`docs/MODEL_SOURCES.md`), and reference on-device benchmarks on Redmi Note 13 Pro 5G.
+
+---
+
+## [Upstream Houri / Mihon — Unreleased]
 ### Added
 - [Hikka](https://hikka.io/) tracker support ([@Lorg0n](https://github.com/Lorg0n)) ([#1386](https://github.com/mihonapp/mihon/pull/1386))
   - Fix Hikka not defaulting to "Plan to Read" for unread titles ([@MajorTanya](https://github.com/MajorTanya)) ([#3534](https://github.com/mihonapp/mihon/pull/3534))

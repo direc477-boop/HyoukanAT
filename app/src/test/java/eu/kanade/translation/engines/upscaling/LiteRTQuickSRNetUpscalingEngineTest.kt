@@ -154,6 +154,6 @@ class LiteRTQuickSRNetUpscalingEngineTest {
     fun `catalog createEngine returns live engine when operational is true`() {
         UpscalingModelCatalog.operational = true
         val engine = UpscalingModelCatalog.createEngine(mockk<Context>(relaxed = true))
-        engine.shouldBeInstanceOf<LiteRTQuickSRNetUpscalingEngine>()
+        engine.shouldBeInstanceOf<MultiModelUpscalingEngine>()
     }
 }

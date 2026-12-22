@@ -828,13 +828,15 @@ class ProviderRequestGovernor(
                 maxForegroundWaitMs = 15_000,
             )
             key.backend == "google" -> ProviderQuotaPolicy(
-                // Smooth batch pacing prevents 60-request bursts from exhausting the
-                // rolling window in 25s and tripping foreground-wait pauses on long chapters.
-                requestsPerMinute = 90,
+                // Free translate_a/single (client=gtx) enforces strict per-IP rate limits
+                // (HTTP 429 after rapid bursts). With plain-text page envelopes (1 req/page),
+                // 24 RPM / 1.5s spacing sustains ~24 pages/min without tripping IP 429 bans.
+                requestsPerMinute = 24,
                 tokensPerMinute = 180_000,
-                minimumSpacingMs = 400L,
+                minimumSpacingMs = 1_500L,
                 maxInFlight = 1,
                 maxForegroundWaitMs = 30_000L,
+                quotaCooldownMs = 90_000L,
             )
             else -> ProviderQuotaPolicy(
                 minimumSpacingMs = 0L,

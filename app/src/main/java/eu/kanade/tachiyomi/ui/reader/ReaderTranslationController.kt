@@ -51,6 +51,7 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.translation.AiEngine
 import tachiyomi.domain.translation.ColorizationModel
+import tachiyomi.domain.translation.UpscalingModel
 import tachiyomi.domain.translation.NeuralInpaintModel
 import tachiyomi.domain.translation.OcrModel
 import tachiyomi.domain.translation.StandardEngine
@@ -858,6 +859,10 @@ internal class ReaderTranslationController(
 
     internal fun setTranslationUpscalingEnabled(enabled: Boolean) {
         translationPreferences.translationUpscalingEnabled().set(enabled)
+    }
+
+    internal fun setTranslationUpscalingModel(model: UpscalingModel) {
+        translationPreferences.translationUpscalingModel().set(model)
     }
 
     internal fun setTranslationEngineCategory(category: TranslationEngineCategory) {

@@ -57,6 +57,7 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.translation.ColorizationModel
 import tachiyomi.domain.translation.TranslationPreferences
+import tachiyomi.domain.translation.UpscalingModel
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -165,12 +166,12 @@ class TranslationManager private constructor(
         }
 
     /**
-     * Optional page upscaling engine (QuickSRNetLarge). Attached to the processor;
+     * Optional page upscaling engine. Attached to the processor;
      * availability is gated upstream by [UpscalingModelCatalog].
      */
     internal var upscalingEngine: PageUpscalingEngine? =
         if (testConstruction == null) {
-            UpscalingModelCatalog.createEngine(context)
+            UpscalingModelCatalog.createEngine(context, currentUpscalingModel())
                 .also { processor.upscalingEngine = it }
         } else {
             null
@@ -201,6 +202,27 @@ class TranslationManager private constructor(
                     .distinctUntilChanged()
                     .drop(1)
                     .collect { swapColorizationEngine(currentColorizationModel()) }
+            }
+            applicationScope.launch {
+                translationPreferences.translationUpscalingModel().changes()
+                    .distinctUntilChanged()
+                    .drop(1)
+                    .collect(::swapUpscalingEngine)
+            }
+        }
+    }
+
+    private fun currentUpscalingModel(): UpscalingModel =
+        translationPreferences.translationUpscalingModel().get()
+
+    private fun swapUpscalingEngine(model: UpscalingModel) {
+        val previous = upscalingEngine
+        val next = UpscalingModelCatalog.createEngine(context, model)
+        processor.upscalingEngine = next
+        upscalingEngine = next
+        if (previous != null && previous !== next) {
+            applicationScope.launch(Dispatchers.IO) {
+                runCatching { previous.close() }
             }
         }
     }

@@ -156,11 +156,13 @@ class TranslationPreferences(
     fun preferFfdnetDenoising() = preferenceStore.getBoolean("prefer_ffdnet_denoising", false)
 
     /**
-     * Master gate for on-device QuickSRNetLarge page upscaling. Default OFF.
-     * While UpscalingModelCatalog.operational is false, enabling yields an
-     * explicit unsupported state: no upscaling runs and nothing claims success.
+     * Master gate for on-device page upscaling. Default OFF.
      */
     fun translationUpscalingEnabled() = preferenceStore.getBoolean("translation_upscaling_enabled", false)
+
+    /** Which super-resolution model runs when upscaling is enabled. */
+    fun translationUpscalingModel(): Preference<UpscalingModel> =
+        preferenceStore.getEnum("translation_upscaling_model", UpscalingModel.DEFAULT)
 
     fun translationRecentLanguagesFrom() = preferenceStore.getString("translation_recent_languages_from", "")
     fun translationRecentLanguagesTo() = preferenceStore.getString("translation_recent_languages_to", "")

@@ -17,6 +17,7 @@ import eu.kanade.presentation.more.settings.widget.EditTextPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.ListPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.SearchableListPreferenceWidget
 import eu.kanade.presentation.translation.colorizationModelOptions
+import eu.kanade.presentation.translation.upscalingModelOptions
 import eu.kanade.translation.engines.translator.AiTranslatorKind
 import eu.kanade.translation.engines.translator.StandardTranslatorKind
 import eu.kanade.translation.engines.translator.providers.AiModelFetcher
@@ -104,6 +105,10 @@ data object SettingsTranslationRoute : NavKey, SearchableRoute {
         translationPreferences: TranslationPreferences,
     ): Preference.PreferenceGroup {
         val operational = UpscalingModelCatalog.operational
+        val upscalingEnabled by translationPreferences.translationUpscalingEnabled().collectAsState()
+        val upscalingModels = upscalingModelOptions()
+            .associate { it.value to it.label }
+            .toImmutableMap()
         return Preference.PreferenceGroup(
             title = stringResource(ATMR.strings.pref_upscaling_title),
             preferenceItems = persistentListOf<Preference.PreferenceItem<out Any, out Any>>(
@@ -117,6 +122,12 @@ data object SettingsTranslationRoute : NavKey, SearchableRoute {
                             ATMR.strings.pref_upscaling_unsupported_summary
                         },
                     ),
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = translationPreferences.translationUpscalingModel(),
+                    entries = upscalingModels,
+                    title = stringResource(ATMR.strings.pref_upscaling_model),
+                    enabled = operational && upscalingEnabled,
                 ),
             ),
         )

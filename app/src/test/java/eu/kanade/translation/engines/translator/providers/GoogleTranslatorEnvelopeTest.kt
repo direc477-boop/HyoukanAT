@@ -26,13 +26,13 @@ import org.junit.jupiter.api.Test
 class GoogleTranslatorEnvelopeTest {
 
     @Test
-    fun `valid span envelope reconstructs blocks and charges one request`() = runTest {
+    fun `valid plain-text envelope reconstructs blocks and charges one request`() = runTest {
         val requests = mutableListOf<Request>()
         val events = mutableListOf<ProviderAdmissionEvent>()
         val governor = governor(events)
         val client = fakeClient(requests) { request ->
             request.url.host shouldBe "translate.googleapis.com"
-            """[[["<span data-id=\"b0\">one</span><span data-id=\"b1\">two</span>"]]]"""
+            """[[["[[0]] one\n[[1]] two"]]]"""
         }
         val translator = GoogleTranslator(
             fromLang = TextRecognizerLanguage.JAPANESE,
@@ -54,7 +54,7 @@ class GoogleTranslatorEnvelopeTest {
         requests.single().url.queryParameterNames shouldBe setOf("client", "sl", "tl", "dt", "q")
         requests.single().url.queryParameter("dt") shouldBe "t"
         requests.single().url.queryParameter("q")!!.let {
-            it shouldBe "<span data-id=\"b0\">一</span><span data-id=\"b1\">二</span>"
+            it shouldBe "[[0]] 一\n[[1]] 二"
         }
         events.count { it.outcome == "admitted" } shouldBe 1
     }
@@ -66,7 +66,7 @@ class GoogleTranslatorEnvelopeTest {
         val client = fakeClient(requests) { request ->
             if (request.url.host == "translate.googleapis.com") {
                 envelopeCalls++
-                """[[["<span data-id=\"b0\">one</span>"]]]"""
+                """[[["[[0]] one"]]]"""
             } else {
                 when (request.url.queryParameter("q")) {
                     "一" -> """[[["one"]]]"""
@@ -101,8 +101,8 @@ class GoogleTranslatorEnvelopeTest {
     @Test
     fun duplicateAndReorderedEnvelopeIdsFallBackToSerialPerBlockRequests() = runTest {
         listOf(
-            """[[["<span data-id=\"b0\">one</span><span data-id=\"b0\">two</span>"]]]""",
-            """[[["<span data-id=\"b1\">two</span><span data-id=\"b0\">one</span>"]]]""",
+            """[[["[[0]] one\n[[0]] two"]]]""",
+            """[[["[[1]] two\n[[0]] one"]]]""",
         ).forEach { invalidEnvelope ->
             val requests = mutableListOf<Request>()
             var envelopeCalls = 0
@@ -144,23 +144,28 @@ class GoogleTranslatorEnvelopeTest {
 
     @Test
     fun `missing duplicate and reordered ids are rejected`() {
-        val expected = listOf("b0", "b1")
+        val expected = listOf("0", "1")
 
         GoogleTranslationEnvelope.parse(
-            "<span data-id=\"b0\">one</span><span data-id=\"b1\">two</span>",
+            "[[0]] one\n[[1]] two",
             expected,
         ) shouldBe listOf("one", "two")
 
         GoogleTranslationEnvelope.parse(
-            "<span data-id=\"b0\">one</span>",
+            "[ [ 0 ] ] one\n［［1］］ two",
+            expected,
+        ) shouldBe listOf("one", "two")
+
+        GoogleTranslationEnvelope.parse(
+            "[[0]] one",
             expected,
         ) shouldBe null
         GoogleTranslationEnvelope.parse(
-            "<span data-id=\"b0\">one</span><span data-id=\"b0\">two</span>",
+            "[[0]] one\n[[0]] two",
             expected,
         ) shouldBe null
         GoogleTranslationEnvelope.parse(
-            "<span data-id=\"b1\">two</span><span data-id=\"b0\">one</span>",
+            "[[1]] two\n[[0]] one",
             expected,
         ) shouldBe null
     }

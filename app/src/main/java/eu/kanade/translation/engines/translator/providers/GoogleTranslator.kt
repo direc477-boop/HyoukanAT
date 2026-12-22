@@ -22,9 +22,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import logcat.LogPriority
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.jsoup.Jsoup
 import tachiyomi.core.common.util.system.logcat
-import java.io.UnsupportedEncodingException
 import java.net.URLEncoder
 import java.util.Locale
 
@@ -40,6 +38,8 @@ class GoogleTranslator(
 
     private companion object {
         val defaultOkHttpClient: OkHttpClient by lazy { OkHttpClient() }
+        const val USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
     }
 
     override suspend fun translate(pages: MutableMap<String, PageTranslation>) {
@@ -130,7 +130,10 @@ class GoogleTranslator(
     private suspend fun translateText(lang: String, sourceLang: String, text: String): String {
         if (text.isBlank()) return ""
         val access = getTranslateUrl(lang, sourceLang, text)
-        val build: Request = Request.Builder().url(access).build()
+        val build: Request = Request.Builder()
+            .url(access)
+            .header("User-Agent", USER_AGENT)
+            .build()
         val metadata = ProviderRequestMetadata(
             key = ProviderRequestKey(backend = "google"),
             estimatedInputTokens = TranslationContextChunkPlanner.estimateTokens(text),
@@ -149,6 +152,7 @@ class GoogleTranslator(
     ): RawGoogleResponse {
         val build = Request.Builder()
             .url(getEnvelopeUrl(lang, sourceLang, source))
+            .header("User-Agent", USER_AGENT)
             .build()
         val metadata = ProviderRequestMetadata(
             key = ProviderRequestKey(backend = "google"),
@@ -331,16 +335,26 @@ class GoogleTranslator(
     )
 }
 
-/** Strict, no-concurrency envelope planner/parser for the free Google endpoint. */
+/**
+ * Strict, no-concurrency plain-text envelope planner/parser for the free Google endpoint.
+ *
+ * Uses numeric plain-text markers (`[[0]]`, `[[1]]`, ...) rather than HTML `<span>` tags
+ * because `translate_a/single?client=gtx` treats `q=` as plain text and frequently mutates
+ * HTML attributes/tags, causing silent fallback to 1-request-per-block bursts and HTTP 429s.
+ */
 internal object GoogleTranslationEnvelope {
     const val MAX_SOURCE_CHARS = 5_000
+
+    private val MARKER_REGEX = Regex(
+        pattern = """(?m)^\s*(?:\[\s*\[|［\s*［)\s*(\d+)\s*(?:\]\s*\]|］\s*］)\s*""",
+    )
 
     internal data class Chunk(
         val blockIndices: List<Int>,
         val source: String,
     )
 
-    fun idFor(index: Int): String = "b$index"
+    fun idFor(index: Int): String = index.toString()
 
     fun plan(blocks: List<String>): List<Chunk>? {
         if (blocks.isEmpty()) return emptyList()
@@ -348,17 +362,19 @@ internal object GoogleTranslationEnvelope {
         val indices = mutableListOf<Int>()
         val source = StringBuilder()
         blocks.forEachIndexed { index, text ->
-            val wrapped = span(idFor(index), text)
+            val wrapped = formatEntry(idFor(index), text)
+            val separatorLen = if (indices.isNotEmpty()) 1 else 0
             val wrappedChars = wrapped.codePointCount(0, wrapped.length)
             // An individual block that cannot fit the envelope must use the
             // proven per-block path instead of violating the hard cap.
             if (wrappedChars > MAX_SOURCE_CHARS) return null
             val currentChars = source.codePointCount(0, source.length)
-            if (indices.isNotEmpty() && currentChars + wrappedChars > MAX_SOURCE_CHARS) {
+            if (indices.isNotEmpty() && currentChars + separatorLen + wrappedChars > MAX_SOURCE_CHARS) {
                 chunks += Chunk(indices.toList(), source.toString())
                 indices.clear()
                 source.setLength(0)
             }
+            if (indices.isNotEmpty()) source.append('\n')
             indices += index
             source.append(wrapped)
         }
@@ -366,25 +382,23 @@ internal object GoogleTranslationEnvelope {
         return chunks
     }
 
-    fun parse(rawHtml: String, expectedIds: List<String>): List<String>? {
-        val spans = Jsoup.parseBodyFragment(rawHtml).select("span[data-id]")
-        if (spans.size != expectedIds.size) return null
-        val ids = spans.map { it.attr("data-id") }
+    fun parse(rawText: String, expectedIds: List<String>): List<String>? {
+        if (expectedIds.isEmpty()) return emptyList()
+        val matches = MARKER_REGEX.findAll(rawText).toList()
+        if (matches.size != expectedIds.size) return null
+        val ids = matches.map { it.groupValues[1] }
         if (ids != expectedIds || ids.toSet().size != ids.size) return null
-        return spans.map { it.text() }
+        val results = ArrayList<String>(matches.size)
+        for (i in matches.indices) {
+            val contentStart = matches[i].range.last + 1
+            val contentEnd = if (i + 1 < matches.size) matches[i + 1].range.first else rawText.length
+            results += rawText.substring(contentStart, contentEnd).trim()
+        }
+        return results
     }
 
-    private fun span(id: String, text: String): String =
-        "<span data-id=\"$id\">${escape(text)}</span>"
-
-    private fun escape(text: String): String = buildString(text.length) {
-        text.forEach { char ->
-            when (char) {
-                '&' -> append("&amp;")
-                '<' -> append("&lt;")
-                '>' -> append("&gt;")
-                else -> append(char)
-            }
-        }
+    private fun formatEntry(id: String, text: String): String {
+        val sanitized = text.replace("\r\n", "\n").replace('\r', '\n').trim()
+        return "[[$id]] $sanitized"
     }
 }

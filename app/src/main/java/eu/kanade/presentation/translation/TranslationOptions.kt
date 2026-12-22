@@ -11,6 +11,7 @@ import tachiyomi.domain.translation.ColorizationQualityPreset
 import tachiyomi.domain.translation.NeuralInpaintModel
 import tachiyomi.domain.translation.OcrModel
 import tachiyomi.domain.translation.StandardEngine
+import tachiyomi.domain.translation.UpscalingModel
 import tachiyomi.i18n.at.ATMR
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -90,3 +91,32 @@ internal fun colorizationModelOptions(): List<SelectorOption<ColorizationModel>>
             )
         }
     }
+
+@Composable
+internal fun upscalingModelOptions(): List<SelectorOption<UpscalingModel>> = listOf(
+    SelectorOption(
+        value = UpscalingModel.ANIMEJANAI_HD_V3_COMPACT_2X,
+        label = stringResource(ATMR.strings.pref_upscaling_model_animejanai_2x),
+        subtitle = "SRVGGNetCompact · Líneas nítidas y webtoon (Por defecto)",
+    ),
+    SelectorOption(
+        value = UpscalingModel.MODERN_SPANIMATION_V1_2X,
+        label = stringResource(ATMR.strings.pref_upscaling_model_spanimation_2x),
+        subtitle = "SPAN · Alta fidelidad en líneas y tramas",
+    ),
+    SelectorOption(
+        value = UpscalingModel.ANI4K_V2_COMPACT_2X,
+        label = stringResource(ATMR.strings.pref_upscaling_model_ani4k_2x),
+        subtitle = "SRVGGNetCompact · Restauración equilibrada de scans",
+    ),
+    SelectorOption(
+        value = UpscalingModel.REALESRGAN_ANIMEVIDEO_V2_2X,
+        label = stringResource(ATMR.strings.pref_upscaling_model_realesrgan_2x),
+        subtitle = "Real-ESRGAN Compact · Oficial 2× ligero",
+    ),
+    SelectorOption(
+        value = UpscalingModel.REALESRGAN_ANIMEVIDEO_V3_4X,
+        label = stringResource(ATMR.strings.pref_upscaling_model_realesrgan_4x),
+        subtitle = "Real-ESRGAN Compact · 4× para scans de muy baja resolución",
+    ),
+)

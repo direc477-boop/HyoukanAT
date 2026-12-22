@@ -75,6 +75,7 @@ import kotlinx.coroutines.flow.stateIn
 import tachiyomi.domain.translation.AiEngine
 import tachiyomi.domain.translation.ColorizationModel
 import tachiyomi.domain.translation.ColorizationQualityPreset
+import tachiyomi.domain.translation.UpscalingModel
 import tachiyomi.domain.translation.NeuralInpaintModel
 import tachiyomi.domain.translation.OcrModel
 import tachiyomi.domain.translation.StandardEngine
@@ -262,7 +263,8 @@ class ReaderViewModel(
                         translationPreferences.translationColorizationModel().changes(),
                         translationPreferences.autoColorize().changes(),
                         translationPreferences.translationUpscalingEnabled().changes(),
-                    ) { model, autoColorize, upscaling -> Triple(model, autoColorize, upscaling) },
+                        translationPreferences.translationUpscalingModel().changes(),
+                    ) { model, autoColorize, upscaling, upscalingModel -> Quad(model, autoColorize, upscaling, upscalingModel) },
                 ) { inpaintingMode, neuralModel, colorization, colorModel ->
                     Quad(inpaintingMode, neuralModel, colorization, colorModel)
                 },
@@ -333,9 +335,10 @@ class ReaderViewModel(
             inpaintingMode = q2.d.a,
             inpaintingNeuralModel = q2.d.b,
             colorizationEnabled = q2.d.c,
-            colorizationModel = q2.d.d.first,
-            autoColorize = q2.d.d.second,
-            upscalingEnabled = q2.d.d.third,
+            colorizationModel = q2.d.d.a,
+            autoColorize = q2.d.d.b,
+            upscalingEnabled = q2.d.d.c,
+            upscalingModel = q2.d.d.d,
             colorizationQualityPreset = colorTuning.preset,
             colorizationSaturation = colorTuning.saturation,
             colorizationWarmth = colorTuning.warmth,
@@ -636,6 +639,8 @@ class ReaderViewModel(
     }
 
     fun setTranslationUpscalingEnabled(enabled: Boolean) = translationController.setTranslationUpscalingEnabled(enabled)
+
+    fun setTranslationUpscalingModel(model: UpscalingModel) = translationController.setTranslationUpscalingModel(model)
 
     fun colorizeCurrentChapter() = translationController.colorizeCurrentChapter()
 

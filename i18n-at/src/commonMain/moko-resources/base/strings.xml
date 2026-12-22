@@ -70,9 +70,15 @@
     <string name="pref_ffdnet_denoising">FFDNet pre-denoise (original recipe colors, slower)</string>
     <string name="pref_ffdnet_denoising_summary">Runs FFDNet at native resolution before resizing for exact palette reproduction; disables fast screentone bilateral filtering</string>
     <string name="pref_upscaling_title">Upscaling</string>
-    <string name="pref_upscaling_enabled">QuickSRNetLarge upscaling</string>
-    <string name="pref_upscaling_enabled_summary">Experimental — ×4 upscaling of a single ≤128×128 region on NPU (SM8650)</string>
+    <string name="pref_upscaling_enabled">Page upscaling</string>
+    <string name="pref_upscaling_enabled_summary">Upscales translated/cleaned pages on-device using super-resolution models (2× / 4×)</string>
     <string name="pref_upscaling_unsupported_summary">Model not provisioned yet; enabling has no effect until the upscaling engine ships</string>
+    <string name="pref_upscaling_model">Upscaling model</string>
+    <string name="pref_upscaling_model_animejanai_2x">AnimeJaNai HD V3 Compact (2×)</string>
+    <string name="pref_upscaling_model_spanimation_2x">ModernSpanimation V1 SPAN (2×)</string>
+    <string name="pref_upscaling_model_ani4k_2x">Ani4K v2 Compact (2×)</string>
+    <string name="pref_upscaling_model_realesrgan_2x">Real-ESRGAN v2 AnimeVideo (2×)</string>
+    <string name="pref_upscaling_model_realesrgan_4x">Real-ESRGAN v3 AnimeVideo (4×)</string>
     <string name="reader_translate">Translate</string>
     <string name="reader_translation_stop_all">Stop all translation</string>
     <string name="reader_batch_switch_title">Batch translation is active</string>

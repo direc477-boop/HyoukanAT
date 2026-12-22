@@ -582,6 +582,7 @@ class ReaderActivity : BaseActivity() {
                         onColorizationSkipAlreadyColoredChange = { viewModel.setColorizationSkipAlreadyColored(it) },
                         onColorizationProtectPaperMarginsChange = { viewModel.setColorizationProtectPaperMargins(it) },
                         onUpscalingEnabledChange = { viewModel.setTranslationUpscalingEnabled(it) },
+                        onUpscalingModelChange = { viewModel.setTranslationUpscalingModel(it) },
                         onColorizeChapterClick = { viewModel.colorizeCurrentChapter() },
                         onColorizePageClick = { viewModel.colorizeCurrentPage() },
                         onTranslationEngineCategoryChange = { viewModel.setTranslationEngineCategory(it) },

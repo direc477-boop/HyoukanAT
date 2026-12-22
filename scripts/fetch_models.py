@@ -30,6 +30,7 @@ MODEL_GROUPS = {
     "lama": "inpainting/manga_lama_fused_fp16.tflite",
     "fumeto": "fumeto/",
     "coloring": "coloring/",
+    "upscaling": "upscaling/",
 }
 
 

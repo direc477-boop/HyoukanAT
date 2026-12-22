@@ -13,6 +13,7 @@ import tachiyomi.domain.translation.NeuralInpaintModel
 import tachiyomi.domain.translation.OcrModel
 import tachiyomi.domain.translation.StandardEngine
 import tachiyomi.domain.translation.TranslationEngineCategory
+import tachiyomi.domain.translation.UpscalingModel
 
 @Immutable
 data class TranslationSettingsState(
@@ -39,6 +40,7 @@ data class TranslationSettingsState(
     val colorizationSkipAlreadyColored: Boolean = true,
     val colorizationProtectPaperMargins: Boolean = true,
     val upscalingEnabled: Boolean = false,
+    val upscalingModel: UpscalingModel = UpscalingModel.DEFAULT,
     val engineCategory: TranslationEngineCategory = TranslationEngineCategory.STANDARD,
     val standardEngine: StandardEngine = StandardEngine.GOOGLE,
     val deeplApiKey: String = "",

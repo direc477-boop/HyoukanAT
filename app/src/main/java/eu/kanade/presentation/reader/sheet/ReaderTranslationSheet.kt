@@ -51,6 +51,7 @@ import eu.kanade.tachiyomi.ui.reader.TranslationSettingsState
 import tachiyomi.domain.translation.AiEngine
 import tachiyomi.domain.translation.ColorizationModel
 import tachiyomi.domain.translation.ColorizationQualityPreset
+import tachiyomi.domain.translation.UpscalingModel
 import tachiyomi.domain.translation.NeuralInpaintModel
 import tachiyomi.domain.translation.OcrModel
 import tachiyomi.domain.translation.StandardEngine
@@ -90,6 +91,7 @@ fun ReaderTranslationSheet(
     onColorizationSkipAlreadyColoredChange: (Boolean) -> Unit = {},
     onColorizationProtectPaperMarginsChange: (Boolean) -> Unit = {},
     onUpscalingEnabledChange: (Boolean) -> Unit = {},
+    onUpscalingModelChange: (UpscalingModel) -> Unit = {},
     onColorizeChapterClick: () -> Unit,
     onColorizePageClick: () -> Unit,
     onTranslationEngineCategoryChange: (TranslationEngineCategory) -> Unit,
@@ -288,6 +290,7 @@ fun ReaderTranslationSheet(
                                     onColorizationSkipAlreadyColoredChange = onColorizationSkipAlreadyColoredChange,
                                     onColorizationProtectPaperMarginsChange = onColorizationProtectPaperMarginsChange,
                                     onUpscalingEnabledChange = onUpscalingEnabledChange,
+                                    onUpscalingModelChange = onUpscalingModelChange,
                                     onColorizeChapterClick = onColorizeChapterClick,
                                     onColorizePageClick = onColorizePageClick,
                                 )

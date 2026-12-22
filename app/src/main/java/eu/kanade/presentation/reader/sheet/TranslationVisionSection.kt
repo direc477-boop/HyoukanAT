@@ -30,10 +30,12 @@ import eu.kanade.presentation.components.designsystem.SwitchCard
 import eu.kanade.presentation.translation.colorizationModelOptions
 import eu.kanade.presentation.translation.neuralInpaintOptions
 import eu.kanade.presentation.translation.ocrModelOptions
+import eu.kanade.presentation.translation.upscalingModelOptions
 import eu.kanade.tachiyomi.ui.reader.TranslationSettingsState
 import tachiyomi.domain.translation.ColorizationModel
 import tachiyomi.domain.translation.ColorizationQualityPreset
 import tachiyomi.domain.translation.NeuralInpaintModel
+import tachiyomi.domain.translation.UpscalingModel
 import kotlin.math.roundToInt
 import tachiyomi.domain.translation.OcrModel
 import tachiyomi.i18n.at.ATMR
@@ -133,6 +135,7 @@ internal fun TranslationColorizationSection(
     onColorizationSkipAlreadyColoredChange: (Boolean) -> Unit = {},
     onColorizationProtectPaperMarginsChange: (Boolean) -> Unit = {},
     onUpscalingEnabledChange: (Boolean) -> Unit,
+    onUpscalingModelChange: (UpscalingModel) -> Unit = {},
     onColorizeChapterClick: () -> Unit,
     onColorizePageClick: () -> Unit,
 ) {
@@ -273,6 +276,21 @@ internal fun TranslationColorizationSection(
             checked = state.upscalingEnabled,
             onCheckedChange = onUpscalingEnabledChange,
         )
+
+        AnimatedVisibility(
+            visible = state.upscalingEnabled,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            val upscalingOptions = upscalingModelOptions()
+            SearchableConfigSelectorBox(
+                selectedLabel = upscalingOptions.firstOrNull { it.value == state.upscalingModel }?.label
+                    ?: state.upscalingModel.name,
+                options = upscalingOptions,
+                onSelect = onUpscalingModelChange,
+                placeholder = stringResource(ATMR.strings.pref_upscaling_model),
+            )
+        }
     }
 }
 
@@ -294,6 +312,7 @@ internal fun TranslationVisionSection(
     onColorizationSkipAlreadyColoredChange: (Boolean) -> Unit = {},
     onColorizationProtectPaperMarginsChange: (Boolean) -> Unit = {},
     onUpscalingEnabledChange: (Boolean) -> Unit,
+    onUpscalingModelChange: (UpscalingModel) -> Unit = {},
     onColorizeChapterClick: () -> Unit,
     onColorizePageClick: () -> Unit,
 ) {
@@ -313,6 +332,7 @@ internal fun TranslationVisionSection(
         onColorizationSkipAlreadyColoredChange = onColorizationSkipAlreadyColoredChange,
         onColorizationProtectPaperMarginsChange = onColorizationProtectPaperMarginsChange,
         onUpscalingEnabledChange = onUpscalingEnabledChange,
+        onUpscalingModelChange = onUpscalingModelChange,
         onColorizeChapterClick = onColorizeChapterClick,
         onColorizePageClick = onColorizePageClick,
     )

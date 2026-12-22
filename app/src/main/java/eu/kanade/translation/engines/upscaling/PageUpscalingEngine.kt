@@ -7,6 +7,9 @@ import android.graphics.Bitmap
  */
 interface PageUpscalingEngine : AutoCloseable {
 
+    /** Upscaling factor applied by this engine (2 or 4). */
+    val scale: Int get() = SCALE
+
     /** Returns true if the model artifact and hardware acceleration runtime are ready. */
     fun isAvailable(): Boolean
 
@@ -14,7 +17,7 @@ interface PageUpscalingEngine : AutoCloseable {
     fun initializationError(): String?
 
     /**
-     * Upscales [source] Bitmap by 4x using halo tiling.
+     * Upscales [source] Bitmap by [scale]x using halo tiling.
      * Enforces proactive policy bounds ([MAX_INPUT_DIMENSION], [MAX_OUTPUT_PIXELS]).
      * Fatal VM errors (OOM) rethrow directly.
      */

@@ -119,4 +119,9 @@ internal fun upscalingModelOptions(): List<SelectorOption<UpscalingModel>> = lis
         label = stringResource(ATMR.strings.pref_upscaling_model_realesrgan_4x),
         subtitle = "Real-ESRGAN Compact · 4× para scans de muy baja resolución",
     ),
+    SelectorOption(
+        value = UpscalingModel.QUICKSRNET_LARGE_4X,
+        label = stringResource(ATMR.strings.pref_upscaling_model_quicksrnet_4x),
+        subtitle = "QuickSRNetLarge · Genérico 4× acelerado por LiteRT NPU / GPU (fallback ONNX)",
+    ),
 )

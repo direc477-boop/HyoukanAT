@@ -24,17 +24,20 @@ class MultiModelUpscalingEngineTest {
     }
 
     @Test
-    fun `all five recommended upscaling models are registered with valid scales and paths`() {
-        UpscalingModel.entries.size shouldBe 5
+    fun `all six upscaling models are registered with valid scales and paths`() {
+        UpscalingModel.entries.size shouldBe 6
         UpscalingModel.ANIMEJANAI_HD_V3_COMPACT_2X.scale shouldBe 2
         UpscalingModel.MODERN_SPANIMATION_V1_2X.scale shouldBe 2
         UpscalingModel.ANI4K_V2_COMPACT_2X.scale shouldBe 2
         UpscalingModel.REALESRGAN_ANIMEVIDEO_V2_2X.scale shouldBe 2
         UpscalingModel.REALESRGAN_ANIMEVIDEO_V3_4X.scale shouldBe 4
+        UpscalingModel.QUICKSRNET_LARGE_4X.scale shouldBe 4
 
         for (model in UpscalingModel.entries) {
             model.onnxAssetPath.startsWith("models/upscaling/") shouldBe true
             model.onnxAssetPath.endsWith(".onnx") shouldBe true
+            model.tfliteAssetPath.startsWith("models/upscaling/") shouldBe true
+            model.tfliteAssetPath.endsWith(".tflite") shouldBe true
             UpscalingModel.fromPrefOrNull(model.prefValue) shouldBe model
         }
     }

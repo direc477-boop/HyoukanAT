@@ -276,6 +276,66 @@
         "source_size_bytes": 2504012,
         "source_sha256": "b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d"
       }
+    },
+    {
+      "path": "upscaling/4x_quicksrnetlarge.onnx",
+      "size_bytes": 1811884,
+      "sha256": "a59464f0ae97a49257039254cc0ace7d598329334d6888791387f456274958e7",
+      "source_url": "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/quicksrnetlarge/releases/v0.70.0/quicksrnetlarge-onnx-float.zip",
+      "convert": {
+        "script": "scripts/converters/extract_quicksrnet.py",
+        "source_filename": "quicksrnetlarge-onnx-float.zip",
+        "source_size_bytes": 1638739,
+        "source_sha256": "1e502571294303218cd1c821888fef24d2baa01c1fe8295b0c58ce28137eee07"
+      }
+    },
+    {
+      "path": "upscaling/4x_quicksrnetlarge_fp32.tflite",
+      "size_bytes": 1752692,
+      "sha256": "8f13d1a13ef6f26c8f76d62f59fad181a443611f05f5f9e966244af50ba5453a",
+      "source_url": "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/quicksrnetlarge/releases/v0.70.0/quicksrnetlarge-tflite-float.zip",
+      "convert": {
+        "script": "scripts/converters/extract_quicksrnet.py",
+        "source_filename": "quicksrnetlarge-tflite-float.zip",
+        "source_size_bytes": 1636186,
+        "source_sha256": "dde96659e411045f518b4c52cd94840595944d89b7013f999cc99b1c2416d863"
+      }
+    },
+    {
+      "path": "upscaling/4x_quicksrnetlarge_w8a8.tflite",
+      "size_bytes": 474584,
+      "sha256": "df7b6c267e1161e9fe916b660a10fdc30422798b05b93b579e4ba30c430e1285",
+      "source_url": "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/quicksrnetlarge/releases/v0.70.0/quicksrnetlarge-tflite-w8a8.zip",
+      "convert": {
+        "script": "scripts/converters/extract_quicksrnet.py",
+        "source_filename": "quicksrnetlarge-tflite-w8a8.zip",
+        "source_size_bytes": 343985,
+        "source_sha256": "15d0efe7617bafaaf903f93cb9ae7a147ed90377faf3322bfce8b84473f1785c"
+      }
+    },
+    {
+      "path": "coloring/ffdnet_fp16.onnx",
+      "size_bytes": 1713953,
+      "sha256": "75461cf9e2222746c2b1e7a68fed45b6bb13a837b878b2610c790f99547a6a89",
+      "source_url": "https://github.com/cszn/KAIR/releases/download/v1.0/ffdnet_color.pth",
+      "convert": {
+        "script": "scripts/converters/convert_ffdnet.py",
+        "source_filename": "ffdnet_color.pth",
+        "source_size_bytes": 3411551,
+        "source_sha256": "286f04f7e3a20254c067ba95efb5d3339f4fc8a09a365a93cd469184d4cdb279"
+      }
+    },
+    {
+      "path": "coloring/ffdnet_512_fp16.tflite",
+      "size_bytes": 1843732,
+      "sha256": "35241ec31741748b4557beadcfda4f3132dd2d1a459873a3972c405ddeb98060",
+      "source_url": "https://github.com/cszn/KAIR/releases/download/v1.0/ffdnet_color.pth",
+      "convert": {
+        "script": "scripts/converters/convert_ffdnet.py",
+        "source_filename": "ffdnet_color.pth",
+        "source_size_bytes": 3411551,
+        "source_sha256": "286f04f7e3a20254c067ba95efb5d3339f4fc8a09a365a93cd469184d4cdb279"
+      }
     }
   ]
 }

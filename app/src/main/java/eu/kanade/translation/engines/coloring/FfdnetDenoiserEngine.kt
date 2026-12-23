@@ -4,6 +4,9 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
+import com.google.ai.edge.litert.Environment
+import eu.kanade.translation.engines.runtime.litert.LiteRtVisionRunner
+import eu.kanade.translation.engines.runtime.onnx.DeviceCapability
 import eu.kanade.translation.engines.runtime.onnx.OnnxModelStore
 import eu.kanade.translation.engines.runtime.onnx.OnnxRuntimeProvider
 import logcat.LogPriority
@@ -11,12 +14,17 @@ import tachiyomi.core.common.util.system.logcat
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
  * On-device FFDNet denoising engine for pre-colorization screentone removal.
- * Runs FFDNet (sigma=25 baked) at native resolution on CPU before area-resampling.
+ * Runs FFDNet (sigma=25 baked) at native resolution before area-resampling.
+ *
+ * Runtime priority:
+ * 1. Generic static-tile LiteRT FP16 (`ffdnet_512_fp16.tflite`: NPU -> GPU -> CPU XNNPACK).
+ * 2. Dynamic-shape ONNX FP16 (`ffdnet_fp16.onnx`: CPU XNNPACK fallback).
  */
 internal class FfdnetDenoiserEngine(
     private val deps: Dependencies,
@@ -175,11 +183,187 @@ internal class FfdnetDenoiserEngine(
 
         internal companion object {
             fun from(context: Context): Dependencies {
-                val store = OnnxModelStore(context)
+                val appContext = context.applicationContext
+                val store = OnnxModelStore(appContext)
                 return Dependencies(
-                    resolveModel = { store.ensureFfdnetDenoising() },
-                    openSession = { file -> OrtFfdnetSession.open(file) },
+                    resolveModel = { store.ensureFfdnetLiteRt() ?: store.ensureFfdnetDenoising() },
+                    openSession = { file ->
+                        if (file.extension.equals("tflite", ignoreCase = true)) {
+                            runCatching {
+                                LiteRtFfdnetSession.open(appContext, file)
+                            }.getOrElse { failure ->
+                                if (failure.isFatal()) throw failure
+                                logcat(LogPriority.WARN, failure) {
+                                    "FFDNet LiteRT init failed; falling back to ONNX CPU"
+                                }
+                                OrtFfdnetSession.open(store.ensureFfdnetDenoising())
+                            }
+                        } else {
+                            OrtFfdnetSession.open(file)
+                        }
+                    },
                 )
+            }
+        }
+    }
+
+    internal class LiteRtFfdnetSession private constructor(
+        private val env: Environment,
+        private val runner: LiteRtVisionRunner,
+    ) : Dependencies.Session {
+
+        private val tileInputNhwc = FloatArray(TILE_SIDE * TILE_SIDE * 3)
+
+        override fun run(input: FloatArray, evenHeight: Int, evenWidth: Int): FloatArray {
+            val planeSize = evenHeight * evenWidth
+            val gOffset = planeSize
+            val bOffset = 2 * planeSize
+            val outputPlane = FloatArray(planeSize)
+
+            val ySlices = computeTileSlices(evenHeight)
+            val xSlices = computeTileSlices(evenWidth)
+
+            for (ys in ySlices) {
+                for (xs in xSlices) {
+                    val tileH = ys.inEnd - ys.inStart
+                    val tileW = xs.inEnd - xs.inStart
+                    packNchwSubregionToNhwcTile(
+                        inputNchw = input,
+                        srcWidth = evenWidth,
+                        gOffset = gOffset,
+                        bOffset = bOffset,
+                        startX = xs.inStart,
+                        startY = ys.inStart,
+                        tileW = tileW,
+                        tileH = tileH,
+                        destNhwc = tileInputNhwc,
+                    )
+                    val tileOut = runner.runWithCpuRetry {
+                        runner.writeInputFloats(0, tileInputNhwc)
+                        runner.runInference()
+                        runner.readOutputFloats(0)
+                    }
+                    val cropW = xs.cropEnd - xs.cropStart
+                    val cropH = ys.cropEnd - ys.cropStart
+                    for (y in 0 until cropH) {
+                        val srcRow = (ys.cropStart + y) * TILE_SIDE + xs.cropStart
+                        val dstRow = (ys.dstStart + y) * evenWidth + xs.dstStart
+                        for (x in 0 until cropW) {
+                            outputPlane[dstRow + x] = tileOut[(srcRow + x) * 3]
+                        }
+                    }
+                }
+            }
+            return outputPlane
+        }
+
+        override fun close() {
+            runCatching { runner.close() }
+            runCatching { env.close() }
+        }
+
+        internal data class TileSlice(
+            val inStart: Int,
+            val inEnd: Int,
+            val cropStart: Int,
+            val cropEnd: Int,
+            val dstStart: Int,
+        )
+
+        companion object {
+            const val TILE_SIDE = 512
+            const val HALO = 24
+            const val STEP = TILE_SIDE - 2 * HALO // 464
+
+            internal fun computeTileSlices(dimSize: Int): List<TileSlice> {
+                if (dimSize <= TILE_SIDE) {
+                    return listOf(
+                        TileSlice(
+                            inStart = 0,
+                            inEnd = dimSize,
+                            cropStart = 0,
+                            cropEnd = dimSize,
+                            dstStart = 0,
+                        ),
+                    )
+                }
+                val slices = ArrayList<TileSlice>()
+                var pos = 0
+                while (pos < dimSize) {
+                    val inStart = pos
+                    val inEnd = min(pos + TILE_SIDE, dimSize)
+                    val tileLen = inEnd - inStart
+                    val cropStart = if (pos == 0) 0 else HALO
+                    val cropEnd = if (inEnd == dimSize) tileLen else (TILE_SIDE - HALO)
+                    slices.add(
+                        TileSlice(
+                            inStart = inStart,
+                            inEnd = inEnd,
+                            cropStart = cropStart,
+                            cropEnd = cropEnd,
+                            dstStart = inStart + cropStart,
+                        ),
+                    )
+                    if (inEnd == dimSize) break
+                    pos += STEP
+                }
+                return slices
+            }
+
+            internal fun packNchwSubregionToNhwcTile(
+                inputNchw: FloatArray,
+                srcWidth: Int,
+                gOffset: Int,
+                bOffset: Int,
+                startX: Int,
+                startY: Int,
+                tileW: Int,
+                tileH: Int,
+                destNhwc: FloatArray,
+            ) {
+                for (y in 0 until TILE_SIDE) {
+                    val sy = startY + min(y, tileH - 1)
+                    val srcRow = sy * srcWidth
+                    val dstRow = y * TILE_SIDE
+                    for (x in 0 until TILE_SIDE) {
+                        val sx = startX + min(x, tileW - 1)
+                        val srcIdx = srcRow + sx
+                        val dstIdx = (dstRow + x) * 3
+                        destNhwc[dstIdx] = inputNchw[srcIdx]
+                        destNhwc[dstIdx + 1] = inputNchw[gOffset + srcIdx]
+                        destNhwc[dstIdx + 2] = inputNchw[bOffset + srcIdx]
+                    }
+                }
+            }
+
+            fun open(context: Context, modelFile: File): LiteRtFfdnetSession {
+                val nativeLibDir = context.applicationInfo.nativeLibraryDir
+                val env = Environment.create(
+                    context.applicationContext,
+                    mapOf(
+                        Environment.Option.DispatchLibraryDir to nativeLibDir,
+                        Environment.Option.CompilerPluginLibraryDir to nativeLibDir,
+                    ),
+                )
+                return try {
+                    val runner = LiteRtVisionRunner(
+                        modelFile = modelFile,
+                        inputCount = 1,
+                        outputCount = 1,
+                        preferGpu = true,
+                        numThreads = MANGA_COLORIZATION_ONNX_THREADS,
+                        onGpuFallback = {},
+                        env = env,
+                        preferNpu = DeviceCapability.supportsLiteRtNpu,
+                    )
+                    logcat(LogPriority.INFO) {
+                        "FFDNet LiteRT ready: backend=${runner.executionProviderLabel}"
+                    }
+                    LiteRtFfdnetSession(env, runner)
+                } catch (failure: Throwable) {
+                    runCatching { env.close() }
+                    throw failure
+                }
             }
         }
     }

@@ -48,6 +48,13 @@ enum class UpscalingModel(
         tfliteAssetPath = "models/upscaling/4x_realesr_animevideov3_fp16.tflite",
         fileNameStem = "4x_realesr_animevideov3",
     ),
+    QUICKSRNET_LARGE_4X(
+        prefValue = "QUICKSRNET_LARGE_4X",
+        scale = 4,
+        onnxAssetPath = "models/upscaling/4x_quicksrnetlarge.onnx",
+        tfliteAssetPath = "models/upscaling/4x_quicksrnetlarge_fp32.tflite",
+        fileNameStem = "4x_quicksrnetlarge",
+    ),
     ;
 
     companion object {

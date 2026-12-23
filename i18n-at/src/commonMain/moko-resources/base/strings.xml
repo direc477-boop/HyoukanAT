@@ -79,6 +79,7 @@
     <string name="pref_upscaling_model_ani4k_2x">Ani4K v2 Compact (2×)</string>
     <string name="pref_upscaling_model_realesrgan_2x">Real-ESRGAN v2 AnimeVideo (2×)</string>
     <string name="pref_upscaling_model_realesrgan_4x">Real-ESRGAN v3 AnimeVideo (4×)</string>
+    <string name="pref_upscaling_model_quicksrnet_4x">QuickSRNet Large (4× · LiteRT NPU/GPU)</string>
     <string name="reader_translate">Translate</string>
     <string name="reader_translation_stop_all">Stop all translation</string>
     <string name="reader_batch_switch_title">Batch translation is active</string>

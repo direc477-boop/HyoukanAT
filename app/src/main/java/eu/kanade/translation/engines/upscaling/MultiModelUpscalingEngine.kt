@@ -301,10 +301,11 @@ internal class MultiModelUpscalingEngine(
             }
 
             private fun openBestSession(context: Context, model: UpscalingModel): TileSession {
+                val tfliteFileName = model.tfliteAssetPath.substringAfterLast('/')
                 val tfliteFile = extractAssetIfPresent(
                     context = context,
                     assetPath = model.tfliteAssetPath,
-                    destFile = File(context.noBackupFilesDir, "$MODEL_CACHE_DIR/${model.fileNameStem}_fp16.tflite"),
+                    destFile = File(context.noBackupFilesDir, "$MODEL_CACHE_DIR/$tfliteFileName"),
                 )
                 if (tfliteFile != null) {
                     val litertSession = runCatching {
@@ -384,9 +385,13 @@ internal class MultiModelUpscalingEngine(
 
         companion object {
             fun open(context: Context, modelFile: File): LiteRtTileSession {
+                val nativeLibDir = context.applicationInfo.nativeLibraryDir
                 val env = Environment.create(
                     context.applicationContext,
-                    mapOf(Environment.Option.DispatchLibraryDir to context.applicationInfo.nativeLibraryDir),
+                    mapOf(
+                        Environment.Option.DispatchLibraryDir to nativeLibDir,
+                        Environment.Option.CompilerPluginLibraryDir to nativeLibDir,
+                    ),
                 )
                 return try {
                     val runner = LiteRtVisionRunner(

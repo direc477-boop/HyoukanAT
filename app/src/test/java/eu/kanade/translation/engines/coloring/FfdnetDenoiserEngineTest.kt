@@ -168,4 +168,20 @@ class FfdnetDenoiserEngineTest {
         assertEquals(255, output[2].toInt() and 0xFF)
         assertEquals(255, output[3].toInt() and 0xFF)
     }
+
+    @Test
+    fun `LiteRtFfdnetSession computeTileSlices covers arbitrary dimensions contiguously`() {
+        for (dim in listOf(2, 64, 512, 514, 1000, 1600)) {
+            val slices = FfdnetDenoiserEngine.LiteRtFfdnetSession.computeTileSlices(dim)
+            assertEquals(0, slices.first().dstStart)
+            var expectedStart = 0
+            for (slice in slices) {
+                assertEquals(expectedStart, slice.dstStart)
+                val cropLen = slice.cropEnd - slice.cropStart
+                assertTrue(cropLen > 0)
+                expectedStart += cropLen
+            }
+            assertEquals(dim, expectedStart)
+        }
+    }
 }

@@ -293,7 +293,7 @@ def run_converter(
         with tempfile.TemporaryDirectory(prefix="model-convert-", dir=destination.parent) as temporary_dir:
             temporary_root = Path(temporary_dir)
             source = temporary_root / converter["source_filename"]
-            generated = temporary_root / "generated.onnx"
+            generated = temporary_root / Path(entry["path"]).name
             download_verified(
                 source,
                 entry["source_url"],

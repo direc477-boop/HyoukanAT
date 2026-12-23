@@ -16,4 +16,10 @@ internal object TranslationProcessingTimeouts {
      * Single-page budget extension for optional super-resolution upscaling (QuickSRNetLarge).
      */
     const val UPSCALING_PHASE_TIMEOUT_MS = 60_000L
+
+    /**
+     * Extra budget when FumetoTranslate has not yet downloaded/loaded its ~455 MB
+     * on-demand ONNX models on first use.
+     */
+    const val FUMETO_DOWNLOAD_TIMEOUT_MS = 600_000L
 }

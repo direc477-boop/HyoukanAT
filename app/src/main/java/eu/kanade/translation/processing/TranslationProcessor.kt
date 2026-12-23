@@ -11,6 +11,7 @@ import eu.kanade.translation.engines.coloring.PageColorizationEngine
 import eu.kanade.translation.engines.inpainting.InpaintingHardwareOverride
 import eu.kanade.translation.engines.translator.NativeStallWatchdog
 import eu.kanade.translation.engines.translator.TextTranslator
+import eu.kanade.translation.engines.translator.fumeto.FumetoTranslateEngine
 import eu.kanade.translation.engines.upscaling.PageUpscalingEngine
 import eu.kanade.translation.engines.vision.ocr.PageRecognitionEngine
 import eu.kanade.translation.model.PageStage
@@ -825,9 +826,11 @@ internal class TranslationProcessor(
         // the whole translate+inpaint budget when demoted to CPU.
         val colorizationEnabled = activeColorizationEngine() != null
         val upscalingEnabled = activeUpscalingEngine() != null
+        val fumetoFirstInit = translator is FumetoTranslateEngine && !translator.isInitialized
         val pageTimeoutMs = TranslationProcessingTimeouts.SINGLE_PAGE_TIMEOUT_MS +
             (if (colorizationEnabled) TranslationProcessingTimeouts.COLORING_PHASE_TIMEOUT_MS else 0L) +
-            (if (upscalingEnabled) TranslationProcessingTimeouts.UPSCALING_PHASE_TIMEOUT_MS else 0L)
+            (if (upscalingEnabled) TranslationProcessingTimeouts.UPSCALING_PHASE_TIMEOUT_MS else 0L) +
+            (if (fumetoFirstInit) TranslationProcessingTimeouts.FUMETO_DOWNLOAD_TIMEOUT_MS else 0L)
         return try {
             // TachiyomiAT: publish the transient Preparing boundary before any
             // work starts so feedback can distinguish "queued" from "running".

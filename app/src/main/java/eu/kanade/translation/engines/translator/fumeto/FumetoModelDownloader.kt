@@ -5,11 +5,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import logcat.LogPriority
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 /**
  * On-demand SHA-256-verified downloader for FumetoTranslate (~431 MB) when the
@@ -17,8 +18,16 @@ import java.security.MessageDigest
  */
 internal object FumetoModelDownloader {
 
-    private const val BASE_URL =
-        "https://huggingface.co/fumetodev/fumetotranslate-manga-ja-translator/resolve/d30bf6fc9a8656e80800d5362e7bcb2b9199f6b2/int8"
+    private const val REPO_PATH =
+        "fumetodev/fumetotranslate-manga-ja-translator/resolve/d30bf6fc9a8656e80800d5362e7bcb2b9199f6b2/int8"
+
+    private val BASE_URLS = listOf(
+        "https://huggingface.co/$REPO_PATH",
+        "https://hf-mirror.com/$REPO_PATH",
+    )
+
+    private const val MAX_ATTEMPTS_PER_HOST = 3
+    private const val INITIAL_RETRY_BACKOFF_MS = 1_500L
 
     private const val ENCODER_SIZE = 358_353_978L
     private const val ENCODER_SHA256 = "55f914d801a3b5259b5ce556017dc2ba8a8d692fb8d6d6005d7dbed6c1387c0e"
@@ -44,17 +53,17 @@ internal object FumetoModelDownloader {
         }
         val encoder = File(dir, "encoder.int8.onnx")
         if (!verifyFile(encoder, ENCODER_SIZE, ENCODER_SHA256)) {
-            downloadVerified("$BASE_URL/encoder.int8.onnx", encoder, ENCODER_SIZE, ENCODER_SHA256)
+            downloadFromMirrors("encoder.int8.onnx", encoder, ENCODER_SIZE, ENCODER_SHA256)
         }
         val decoder = File(dir, "decoder.int8.onnx")
         if (!verifyFile(decoder, DECODER_SIZE, DECODER_SHA256)) {
-            downloadVerified("$BASE_URL/decoder.int8.onnx", decoder, DECODER_SIZE, DECODER_SHA256)
+            downloadFromMirrors("decoder.int8.onnx", decoder, DECODER_SIZE, DECODER_SHA256)
         }
         val encVocab = File(dir, "enc-vocab.tsv")
         if (!encVocab.isFile || encVocab.length() == 0L) {
             val tokJson = File(dir, "tokenizer.json")
             try {
-                downloadVerified("$BASE_URL/tokenizer/tokenizer.json", tokJson, TOKENIZER_SIZE, TOKENIZER_SHA256)
+                downloadFromMirrors("tokenizer/tokenizer.json", tokJson, TOKENIZER_SIZE, TOKENIZER_SHA256)
                 extractUnigramVocab(tokJson, encVocab)
             } finally {
                 tokJson.delete()
@@ -64,7 +73,7 @@ internal object FumetoModelDownloader {
         if (!spmPieces.isFile || spmPieces.length() == 0L) {
             val spmModel = File(dir, "decoder-spm.model")
             try {
-                downloadVerified("$BASE_URL/tokenizer/decoder-spm.model", spmModel, SPM_MODEL_SIZE, SPM_MODEL_SHA256)
+                downloadFromMirrors("tokenizer/decoder-spm.model", spmModel, SPM_MODEL_SIZE, SPM_MODEL_SHA256)
                 extractSpmPieces(spmModel, spmPieces)
             } finally {
                 spmModel.delete()
@@ -87,37 +96,88 @@ internal object FumetoModelDownloader {
         return hex == expectedSha256
     }
 
-    private fun downloadVerified(url: String, target: File, expectedSize: Long, expectedSha256: String) {
-        logcat(LogPriority.INFO) { "Fumeto on-demand download: $url -> ${target.name}" }
-        val tmp = File(target.parentFile, "${target.name}.part")
-        try {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 30_000
-                readTimeout = 120_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "HyoukanAT-FumetoDownloader/1.0")
-            }
-            val code = conn.responseCode
-            check(code in 200..299) { "HTTP $code downloading ${target.name} from $url" }
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
 
-            val digest = MessageDigest.getInstance("SHA-256")
-            var total = 0L
-            conn.inputStream.use { inp ->
-                tmp.outputStream().buffered().use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = inp.read(buf)
-                        if (n < 0) break
-                        total += n
-                        check(total <= expectedSize) { "Download exceeded $expectedSize bytes for ${target.name}" }
-                        out.write(buf, 0, n)
-                        digest.update(buf, 0, n)
+    internal fun downloadFromMirrors(
+        relativePath: String,
+        target: File,
+        expectedSize: Long,
+        expectedSha256: String,
+        baseUrls: List<String> = BASE_URLS,
+        client: OkHttpClient = httpClient,
+        maxAttemptsPerHost: Int = MAX_ATTEMPTS_PER_HOST,
+        initialBackoffMs: Long = INITIAL_RETRY_BACKOFF_MS,
+    ) {
+        var lastError: Throwable? = null
+        for (base in baseUrls) {
+            val url = "$base/$relativePath"
+            for (attempt in 1..maxAttemptsPerHost) {
+                try {
+                    downloadVerified(url, target, expectedSize, expectedSha256, client)
+                    return
+                } catch (failure: Throwable) {
+                    if (failure is Error) throw failure
+                    lastError = failure
+                    logcat(LogPriority.WARN, failure) {
+                        "Fumeto download attempt $attempt/$maxAttemptsPerHost failed for $url"
+                    }
+                    if (attempt < maxAttemptsPerHost && initialBackoffMs > 0L) {
+                        Thread.sleep(initialBackoffMs * attempt)
                     }
                 }
             }
-            check(total == expectedSize) { "Size mismatch for ${target.name}: expected $expectedSize, got $total" }
-            val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-            check(actualSha == expectedSha256) { "SHA-256 mismatch for ${target.name}: expected $expectedSha256, got $actualSha" }
+        }
+        throw IllegalStateException(
+            "Failed downloading ${target.name} from all mirrors: ${lastError?.message}",
+            lastError,
+        )
+    }
+
+    internal fun downloadVerified(
+        url: String,
+        target: File,
+        expectedSize: Long,
+        expectedSha256: String,
+        client: OkHttpClient = httpClient,
+    ) {
+        logcat(LogPriority.INFO) { "Fumeto on-demand download: $url -> ${target.name}" }
+        val tmp = File(target.parentFile, "${target.name}.part")
+        try {
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "HyoukanAT-FumetoDownloader/1.0")
+                .build()
+            client.newCall(request).execute().use { response ->
+                val code = response.code
+                check(code in 200..299) { "HTTP $code downloading ${target.name} from $url" }
+                val body = checkNotNull(response.body) { "Empty response body downloading ${target.name} from $url" }
+
+                val digest = MessageDigest.getInstance("SHA-256")
+                var total = 0L
+                body.byteStream().use { inp ->
+                    tmp.outputStream().buffered().use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = inp.read(buf)
+                            if (n < 0) break
+                            total += n
+                            check(total <= expectedSize) { "Download exceeded $expectedSize bytes for ${target.name}" }
+                            out.write(buf, 0, n)
+                            digest.update(buf, 0, n)
+                        }
+                    }
+                }
+                check(total == expectedSize) { "Size mismatch for ${target.name}: expected $expectedSize, got $total" }
+                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                check(actualSha == expectedSha256) { "SHA-256 mismatch for ${target.name}: expected $expectedSha256, got $actualSha" }
+            }
             if (target.exists()) target.delete()
             if (!tmp.renameTo(target)) {
                 tmp.copyTo(target, overwrite = true)

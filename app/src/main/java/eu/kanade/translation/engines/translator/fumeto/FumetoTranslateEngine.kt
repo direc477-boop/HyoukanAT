@@ -9,10 +9,12 @@ import eu.kanade.translation.engines.translator.TextTranslator
 import eu.kanade.translation.model.PageTranslation
 import eu.kanade.translation.model.TextRecognizerLanguage
 import eu.kanade.translation.model.TextTranslatorLanguage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.Injekt
@@ -48,10 +50,14 @@ class FumetoTranslateEngine : TextTranslator {
     private var activeRuns = 0
     private var pendingClose = false
 
+    @Volatile
     private var encoderSession: OrtSession? = null
     private var decoderSession: OrtSession? = null
     private var tokenizer: UnigramTokenizer? = null
     private var spmDecoder: SentencePieceDecoder? = null
+
+    /** True once ONNX encoder/decoder sessions have been downloaded and loaded into memory. */
+    val isInitialized: Boolean get() = encoderSession != null
 
     // Reusable direct ByteBuffers avoid ORT #16937 heap-buffer leaks and per-step churn.
     private var reusableInputIdsBuf: ByteBuffer? = null
@@ -106,7 +112,7 @@ class FumetoTranslateEngine : TextTranslator {
 
     private suspend fun initializeLocked() {
         val startedAt = System.nanoTime()
-        val paths = modelStore.ensureFumetoTranslate()
+        val paths = withContext(Dispatchers.IO) { modelStore.ensureFumetoTranslate() }
         val loadedTokenizer = UnigramTokenizer.fromTsv(paths.encoderVocab.readText())
         val loadedSpm = SentencePieceDecoder.fromTsv(paths.spmPieces.readText())
         val encoderOpts = OnnxRuntimeProvider.createSessionOptions(useAccelerator = false) {

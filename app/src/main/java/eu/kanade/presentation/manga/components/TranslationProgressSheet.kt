@@ -85,6 +85,7 @@ import eu.kanade.translation.model.TranslationRequestPhase
 import eu.kanade.translation.presentation.TranslationUiTruth
 import kotlinx.coroutines.delay
 import tachiyomi.domain.download.service.DownloadPreferences
+import tachiyomi.domain.translation.TranslationPreferences
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.at.ATMR
 import tachiyomi.presentation.core.i18n.stringResource
@@ -488,6 +489,16 @@ private fun DetailsPanel(
         }
 
         SectionHeading(title = stringResource(ATMR.strings.batch_section_pipeline))
+        val translationPreferences = remember { Injekt.get<TranslationPreferences>() }
+        val colorizationPrefEnabled by translationPreferences.translationColorizationEnabled().changes()
+            .collectAsState(initial = translationPreferences.translationColorizationEnabled().get())
+        val upscalingPrefEnabled by translationPreferences.translationUpscalingEnabled().changes()
+            .collectAsState(initial = translationPreferences.translationUpscalingEnabled().get())
+        val showColorizeStage = colorizationPrefEnabled ||
+            snapshot.colorizeOnly ||
+            (snapshot.colorizeStage?.processed ?: 0) > 0
+        val showUpscaleStage = upscalingPrefEnabled ||
+            (snapshot.upscaleStage?.processed ?: 0) > 0
         DetailCard {
             PipelineStage(
                 label = stringResource(ATMR.strings.manga_batch_stage_ocr_name),
@@ -516,6 +527,30 @@ private fun DetailsPanel(
                 ),
                 fraction = stageFraction(snapshot.perStage[BatchPhase.INPAINT]?.processed ?: 0, totalPages),
             )
+            if (showColorizeStage) {
+                HorizontalRule()
+                val colorDone = snapshot.colorizeStage?.processed ?: 0
+                PipelineStage(
+                    label = "Colorization",
+                    valueText = stageValueText(
+                        processed = colorDone,
+                        totalPages = totalPages,
+                    ),
+                    fraction = stageFraction(colorDone, totalPages),
+                )
+            }
+            if (showUpscaleStage) {
+                HorizontalRule()
+                val upscaleDone = snapshot.upscaleStage?.processed ?: 0
+                PipelineStage(
+                    label = "Upscaling",
+                    valueText = stageValueText(
+                        processed = upscaleDone,
+                        totalPages = totalPages,
+                    ),
+                    fraction = stageFraction(upscaleDone, totalPages),
+                )
+            }
         }
 
         val pages = snapshot.pages

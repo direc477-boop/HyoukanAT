@@ -142,6 +142,10 @@ data class TranslationProgressSnapshot(
      * Null whenever the phase is not a rebuild/restore phase.
      */
     val rebuildProgress: BatchRebuildProgress? = null,
+    /** Per-page colorization progress when colorization is enabled or active. */
+    val colorizeStage: StageCount? = null,
+    /** Per-page upscaling progress when upscaling is enabled or active. */
+    val upscaleStage: StageCount? = null,
 ) {
     /** Failures are processed, so a terminal failed stage reaches 100%. */
     val fraction: Float get() = if (totalStages == 0) 0f else doneStages.toFloat() / totalStages

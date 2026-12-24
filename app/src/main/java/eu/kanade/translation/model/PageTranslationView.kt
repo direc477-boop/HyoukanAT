@@ -32,6 +32,7 @@ interface PageTranslationView {
     val inpaintStatus: String
     val renderStatus: String
     val coloringStatus: String
+    val upscalingStatus: String get() = StageStatus.PENDING
     val ocrError: String?
     val translationError: String?
     val inpaintError: String?
@@ -133,6 +134,7 @@ class PublishedPageTranslation private constructor(
     override val inpaintStatus: String,
     override val renderStatus: String,
     override val coloringStatus: String,
+    override val upscalingStatus: String = StageStatus.PENDING,
     override val ocrError: String?,
     override val translationError: String?,
     override val inpaintError: String?,
@@ -195,6 +197,7 @@ class PublishedPageTranslation private constructor(
             inpaintStatus = page.inpaintStatus,
             renderStatus = page.renderStatus,
             coloringStatus = page.coloringStatus,
+            upscalingStatus = page.upscalingStatus,
             ocrError = page.ocrError,
             translationError = page.translationError,
             inpaintError = page.inpaintError,
@@ -398,6 +401,7 @@ internal fun PublishedPageTranslation.toDraft(): PageTranslation = PageTranslati
     inpaintStatus = inpaintStatus,
     renderStatus = renderStatus,
     coloringStatus = coloringStatus,
+    upscalingStatus = upscalingStatus,
     ocrError = ocrError,
     translationError = translationError,
     inpaintError = inpaintError,
@@ -491,6 +495,7 @@ internal fun pageTranslationValueEquals(page: PageTranslationView, other: Any?):
         page.inpaintStatus == other.inpaintStatus &&
         page.renderStatus == other.renderStatus &&
         page.coloringStatus == other.coloringStatus &&
+        page.upscalingStatus == other.upscalingStatus &&
         page.ocrError == other.ocrError &&
         page.translationError == other.translationError &&
         page.inpaintError == other.inpaintError &&
@@ -537,6 +542,7 @@ internal fun pageTranslationValueHashCode(page: PageTranslationView): Int {
     result = 31 * result + page.inpaintStatus.hashCode()
     result = 31 * result + page.renderStatus.hashCode()
     result = 31 * result + page.coloringStatus.hashCode()
+    result = 31 * result + page.upscalingStatus.hashCode()
     result = 31 * result + (page.ocrError?.hashCode() ?: 0)
     result = 31 * result + (page.translationError?.hashCode() ?: 0)
     result = 31 * result + (page.inpaintError?.hashCode() ?: 0)

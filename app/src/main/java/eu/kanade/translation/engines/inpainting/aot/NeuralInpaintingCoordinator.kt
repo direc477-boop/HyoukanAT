@@ -579,15 +579,37 @@ class NeuralInpaintingCoordinator(
         if (freeTextRoute == FreeTextRoute.NEURAL_DELEGATE) {
             // Batch all free-text boxes plus any bubble/caption text boxes that
             // lacked sufficient YOLO11-seg coverage (e.g. rectangular western
-            // captions or outer text lines clipped by mask erosion) into one
-            // neural pass (Hayai Inpaint Nano / LiteRT).
+            // captions, tall/jagged bubbles, or outer text lines clipped by mask
+            // erosion) into one neural pass (LiteRT AOT-GAN / LaMa).
             val delegate = requireNotNull(freeTextNeuralFill)
             val fallbackBoxes = if (uncoveredForDelegate.isNotEmpty()) {
-                if (paddleDetector != null) {
+                val refinedLines = if (paddleDetector != null) {
                     refineFreeTextGroups(result, uncoveredForDelegate).groups.flatten()
                 } else {
-                    uncoveredForDelegate.map { it.copyOf() }
+                    emptyList()
                 }
+                // Guarantee every uncovered bubble text box is actually erased:
+                // if PaddleDet skipped a tall/wide/stylized bubble (>300px) or
+                // covered less than 55% of its area, include the box itself.
+                val guaranteed = ArrayList<IntArray>(refinedLines.size + uncoveredForDelegate.size)
+                guaranteed.addAll(refinedLines)
+                for (box in uncoveredForDelegate) {
+                    val boxArea = (box[2] - box[0]).coerceAtLeast(1).toLong() * (box[3] - box[1]).coerceAtLeast(1).toLong()
+                    var coveredArea = 0L
+                    for (line in refinedLines) {
+                        val ix1 = maxOf(box[0], line[0])
+                        val iy1 = maxOf(box[1], line[1])
+                        val ix2 = minOf(box[2], line[2])
+                        val iy2 = minOf(box[3], line[3])
+                        if (ix2 > ix1 && iy2 > iy1) {
+                            coveredArea += (ix2 - ix1).toLong() * (iy2 - iy1).toLong()
+                        }
+                    }
+                    if (coveredArea.toFloat() / boxArea.toFloat() < 0.55f) {
+                        guaranteed.add(box.copyOf())
+                    }
+                }
+                guaranteed
             } else {
                 emptyList()
             }
@@ -617,11 +639,27 @@ class NeuralInpaintingCoordinator(
         } else {
             val fallbackGroups = if (uncoveredForDelegate.isNotEmpty()) {
                 lastRunDegraded = true
-                if (paddleDetector != null) {
+                val refinedGroups = if (paddleDetector != null) {
                     refineFreeTextGroups(result, uncoveredForDelegate).groups
                 } else {
-                    listOf(uncoveredForDelegate)
+                    emptyList()
                 }
+                val refinedFlat = refinedGroups.flatten()
+                val missing = uncoveredForDelegate.filter { box ->
+                    val boxArea = (box[2] - box[0]).coerceAtLeast(1).toLong() * (box[3] - box[1]).coerceAtLeast(1).toLong()
+                    var coveredArea = 0L
+                    for (line in refinedFlat) {
+                        val ix1 = maxOf(box[0], line[0])
+                        val iy1 = maxOf(box[1], line[1])
+                        val ix2 = minOf(box[2], line[2])
+                        val iy2 = minOf(box[3], line[3])
+                        if (ix2 > ix1 && iy2 > iy1) {
+                            coveredArea += (ix2 - ix1).toLong() * (iy2 - iy1).toLong()
+                        }
+                    }
+                    coveredArea.toFloat() / boxArea.toFloat() < 0.55f
+                }
+                if (missing.isEmpty()) refinedGroups else refinedGroups + missing.map { listOf(it.copyOf()) }
             } else {
                 emptyList()
             }
@@ -834,17 +872,21 @@ class NeuralInpaintingCoordinator(
         }
 
         // Measure per-box coverage inside the eroded segmentation mask.
-        // When a neural free-text delegate (e.g. Hayai Inpaint Nano) is active,
+        // When a neural free-text delegate (e.g. LiteRT AOT-GAN / LaMa) is active,
         // any bubble/caption box below BUBBLE_MASK_COVERAGE_THRESHOLD is handed
         // off for neural cleaning instead of leaving unerased text rings behind.
-        var uncoveredBubbleBoxes = 0
-        for (box in boxes) {
+        //
+        // Two-pass check: clearing a shared segmentation mask in pass 1 can also
+        // uncover sibling boxes inside the same bubble (e.g. a small sub-box
+        // clearing a tall bubble's mask). Pass 2 checks every box against the
+        // post-clear mask so no sibling box is ever stranded unerased.
+        fun measureCoverage(box: IntArray): Pair<Int, Float> {
             val x1 = box[0].coerceIn(0, w)
             val y1 = box[1].coerceIn(0, h)
             val x2 = box[2].coerceIn(0, w)
             val y2 = box[3].coerceIn(0, h)
             val boxArea = (x2 - x1).coerceAtLeast(0) * (y2 - y1).coerceAtLeast(0)
-            if (boxArea == 0) continue
+            if (boxArea == 0) return 0 to 1f
             var coveredPixels = 0
             for (y in y1 until y2) {
                 val rowOffset = y * w
@@ -854,12 +896,19 @@ class NeuralInpaintingCoordinator(
                     }
                 }
             }
-            if (uncoveredDelegateOut != null) {
-                val coverage = coveredPixels.toFloat() / boxArea.toFloat()
+            return coveredPixels to (coveredPixels.toFloat() / boxArea.toFloat())
+        }
+
+        var uncoveredBubbleBoxes = 0
+        if (uncoveredDelegateOut != null) {
+            // Pass 1: clear any segmentation mask that under-covers a box.
+            for (box in boxes) {
+                val (_, coverage) = measureCoverage(box)
                 if (coverage < BUBBLE_MASK_COVERAGE_THRESHOLD) {
-                    uncoveredDelegateOut.add(box)
-                    // Clear the overlapping region AND any matching segmentation bounds so
-                    // no hollow mask ring remains to diffuse dark glyph ink before delegation.
+                    val x1 = box[0].coerceIn(0, w)
+                    val y1 = box[1].coerceIn(0, h)
+                    val x2 = box[2].coerceIn(0, w)
+                    val y2 = box[3].coerceIn(0, h)
                     val matchingSegBounds = blocks
                         ?.mapNotNull { it.segmentationMask?.bounds }
                         ?.filter { sb -> sb[0] < x2 && sb[2] > x1 && sb[1] < y2 && sb[3] > y1 }
@@ -880,8 +929,21 @@ class NeuralInpaintingCoordinator(
                         }
                     }
                 }
-            } else if (coveredPixels == 0) {
-                uncoveredBubbleBoxes++
+            }
+            // Pass 2: delegate EVERY box that is now under-covered (including
+            // siblings whose shared segmentation mask was cleared in pass 1).
+            for (box in boxes) {
+                val (_, coverage) = measureCoverage(box)
+                if (coverage < BUBBLE_MASK_COVERAGE_THRESHOLD) {
+                    uncoveredDelegateOut.add(box)
+                }
+            }
+        } else {
+            for (box in boxes) {
+                val (coveredPixels, _) = measureCoverage(box)
+                if (coveredPixels == 0) {
+                    uncoveredBubbleBoxes++
+                }
             }
         }
         val partialMasks = uncoveredBubbleBoxes > 0

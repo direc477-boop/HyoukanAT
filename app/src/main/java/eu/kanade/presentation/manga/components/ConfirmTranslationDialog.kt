@@ -26,6 +26,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,9 +51,11 @@ import eu.kanade.presentation.components.designsystem.SegmentedPillBar
 import eu.kanade.presentation.components.designsystem.SelectionTile
 import eu.kanade.presentation.components.designsystem.SheetHeader
 import eu.kanade.presentation.translation.aiProviderOptions
+import eu.kanade.presentation.translation.colorizationModelOptions
 import eu.kanade.presentation.translation.neuralInpaintOptions
 import eu.kanade.presentation.translation.ocrModelOptions
 import eu.kanade.presentation.translation.standardEngineOptions
+import eu.kanade.presentation.translation.upscalingModelOptions
 import eu.kanade.translation.engines.translator.AiTranslatorKind
 import eu.kanade.translation.engines.translator.StandardTranslatorKind
 import eu.kanade.translation.model.TextRecognizerLanguage
@@ -106,6 +109,21 @@ fun ConfirmTranslationDialog(
     var neuralModel by rememberSaveable {
         mutableStateOf(translationPreferences.translationInpaintingNeuralModel().get())
     }
+    var colorizationEnabled by rememberSaveable {
+        mutableStateOf(translationPreferences.translationColorizationEnabled().get())
+    }
+    var colorizationModel by rememberSaveable {
+        mutableStateOf(translationPreferences.translationColorizationModel().get())
+    }
+    var ffdnetEnabled by rememberSaveable {
+        mutableStateOf(translationPreferences.preferFfdnetDenoising().get())
+    }
+    var upscalingEnabled by rememberSaveable {
+        mutableStateOf(translationPreferences.translationUpscalingEnabled().get())
+    }
+    var upscalingModel by rememberSaveable {
+        mutableStateOf(translationPreferences.translationUpscalingModel().get())
+    }
 
     val fromOptions = remember {
         TextRecognizerLanguage.entries.map { lang ->
@@ -142,6 +160,8 @@ fun ConfirmTranslationDialog(
 
     val ocrOptions = ocrModelOptions()
     val neuralOptions = neuralInpaintOptions()
+    val colorizationOptions = colorizationModelOptions()
+    val upscalingOptions = upscalingModelOptions()
     val currentInpaint = inpaintingMode.ifEmpty { "QUALITY" }
 
     AdaptiveSheet(onDismissRequest = onDismissRequest) {
@@ -224,6 +244,17 @@ fun ConfirmTranslationDialog(
                             placeholder = stringResource(ATMR.strings.translation_section_translator),
                             matchAnchorWidth = true,
                         )
+                        if (selectedFromLangName.equals("CHINESE", ignoreCase = true) &&
+                            standardEngine.name.equals("MLKIT", ignoreCase = true)
+                        ) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Tip: ML Kit puede producir bucles en Chino Tradicional → Español. Se recomienda Google Translate o IA.",
+                                fontSize = 11.sp,
+                                color = DesignTokens.AccentPrimary,
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                        }
                     } else {
                         SearchableConfigSelectorBox(
                             selectedLabel = aiEngineLabel,
@@ -332,6 +363,142 @@ fun ConfirmTranslationDialog(
                             },
                             placeholder = "Select Neural Model",
                         )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                SectionHeading(title = "COLORIZATION")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .clip(DesignTokens.ShapeCard)
+                        .background(DesignTokens.CardFill)
+                        .border(1.dp, DesignTokens.CardBorder, DesignTokens.ShapeCard)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Manga Colorization",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "Colorize B&W pages automatically in batch",
+                                fontSize = 11.sp,
+                                color = DesignTokens.TextMuted,
+                            )
+                        }
+                        Switch(
+                            checked = colorizationEnabled,
+                            onCheckedChange = { enabled ->
+                                colorizationEnabled = enabled
+                                translationPreferences.translationColorizationEnabled().set(enabled)
+                            },
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = colorizationEnabled,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        Column(modifier = Modifier.padding(top = 10.dp)) {
+                            SearchableConfigSelectorBox(
+                                selectedLabel = colorizationOptions.firstOrNull { it.value == colorizationModel }?.label
+                                    ?: colorizationModel.name,
+                                options = colorizationOptions,
+                                onSelect = { model ->
+                                    colorizationModel = model
+                                    translationPreferences.translationColorizationModel().set(model)
+                                },
+                                placeholder = "Select Colorization Model",
+                                matchAnchorWidth = true,
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "FFDNet pre-denoising (W8A8 NPU)",
+                                    fontSize = 12.sp,
+                                    color = DesignTokens.TextMuted,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Switch(
+                                    checked = ffdnetEnabled,
+                                    onCheckedChange = { enabled ->
+                                        ffdnetEnabled = enabled
+                                        translationPreferences.preferFfdnetDenoising().set(enabled)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                SectionHeading(title = "UPSCALING")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .clip(DesignTokens.ShapeCard)
+                        .background(DesignTokens.CardFill)
+                        .border(1.dp, DesignTokens.CardBorder, DesignTokens.ShapeCard)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Super-Resolution Upscaling",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "Enhance line art resolution (2x / 4x NPU)",
+                                fontSize = 11.sp,
+                                color = DesignTokens.TextMuted,
+                            )
+                        }
+                        Switch(
+                            checked = upscalingEnabled,
+                            onCheckedChange = { enabled ->
+                                upscalingEnabled = enabled
+                                translationPreferences.translationUpscalingEnabled().set(enabled)
+                            },
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = upscalingEnabled,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        Column(modifier = Modifier.padding(top = 10.dp)) {
+                            SearchableConfigSelectorBox(
+                                selectedLabel = upscalingOptions.firstOrNull { it.value == upscalingModel }?.label
+                                    ?: upscalingModel.name,
+                                options = upscalingOptions,
+                                onSelect = { model ->
+                                    upscalingModel = model
+                                    translationPreferences.translationUpscalingModel().set(model)
+                                },
+                                placeholder = "Select Upscaling Model",
+                                matchAnchorWidth = true,
+                            )
+                        }
                     }
                 }
 

@@ -471,7 +471,17 @@ class TranslationBatchProgressTracker(
                 aiProgress = aiProgress,
                 cancelledPages = cancelled,
                 expectedPageCountTrusted = expectedPageCountTrusted,
+                colorizeStage = countOptionalStage(pageMap.values.map { it.coloringStatus }),
+                upscaleStage = countOptionalStage(pageMap.values.map { it.upscalingStatus }),
             )
+        }
+
+        private fun countOptionalStage(statuses: List<String>): StageCount? {
+            if (statuses.isEmpty()) return null
+            val succeeded = statuses.count { it == StageStatus.READY || it == StageStatus.PARTIAL }
+            val failed = statuses.count { it == StageStatus.FAILED }
+            val skipped = statuses.count { it == StageStatus.SKIPPED }
+            return StageCount(succeeded, failed, skipped, statuses.size)
         }
 
         private fun count(

@@ -716,23 +716,29 @@ internal class TranslationProcessor(
         base: Bitmap? = page.coloredBitmap ?: page.cleanedBitmap,
     ): Bitmap? = withContext(Dispatchers.Default) {
         val input = base ?: return@withContext null
+        page.upscalingStatus = StageStatus.RUNNING
         if (!upscalingEngine.isAvailable()) {
             val initFailure = upscalingEngine.initializationError()
                 ?: "QuickSRNet upscaling engine unavailable"
+            page.upscalingStatus = StageStatus.FAILED
             logcat(LogPriority.ERROR) { "TranslationProcessor: upscaling unavailable for page $pageKey: $initFailure" }
             throw IllegalStateException("Upscaling failed for page $pageKey: $initFailure")
         }
         val upscaled = try {
             upscalingEngine.upscalePage(input)
         } catch (cancelled: CancellationException) {
+            page.upscalingStatus = StageStatus.PENDING
             throw cancelled
         } catch (oom: OutOfMemoryError) {
+            page.upscalingStatus = StageStatus.FAILED
             logcat(LogPriority.ERROR, oom) { "TranslationProcessor: OOM during upscale for page $pageKey" }
             throw oom
         } catch (t: Throwable) {
+            page.upscalingStatus = StageStatus.FAILED
             logcat(LogPriority.ERROR, t) { "TranslationProcessor: upscale failed for page $pageKey" }
             throw t
         }
+        page.upscalingStatus = StageStatus.READY
 
         if (page.coloredBitmap === input) {
             if (input !== upscaled) recycleIfNeeded(input)

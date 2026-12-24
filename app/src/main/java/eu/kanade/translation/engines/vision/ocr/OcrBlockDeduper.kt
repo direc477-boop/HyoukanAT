@@ -39,13 +39,59 @@ object OcrBlockDeduper {
                 val keptBox = keptBlock.toIntBox()
                 keptBox != null &&
                     keptBox.isValid() &&
-                    BoxGeometry.isGeometricDuplicate(candidateBox, keptBox, BoxGeometry.TEXT_DEDUP_THRESHOLDS)
+                    (
+                        BoxGeometry.isGeometricDuplicate(candidateBox, keptBox, BoxGeometry.TEXT_DEDUP_THRESHOLDS) ||
+                            isSameBubbleOverlap(candidate, candidateBox, keptBlock, keptBox) ||
+                            isStrongTextBoxOverlap(candidateBox, keptBox)
+                        )
             }
             if (!isDuplicateOfKept) kept.add(candidate)
         }
         // Re-filter by the original order so survivors keep detector reading order.
         return blocks.filter { it in kept }
     }
+
+    /**
+     * Cross-label overlap guard: catches cases where one detection is bubble text
+     * (`label == 1`) and a second overlapping detection is free-text (`label == 2`,
+     * no parentBox) covering the same words (`IoU >= 0.45` or `containment >= 0.72`).
+     */
+    private fun isStrongTextBoxOverlap(aBox: IntArray, bBox: IntArray): Boolean {
+        if (BoxGeometry.iou(aBox, bBox) >= 0.45f) return true
+        val minArea = minOf(BoxGeometry.bboxArea(aBox), BoxGeometry.bboxArea(bBox))
+        return minArea > 0 && BoxGeometry.intersectionArea(aBox, bBox).toFloat() / minArea.toFloat() >= 0.72f
+    }
+
+    /**
+     * When two detections share the exact same speech bubble parent (`parentIoU >= 0.80`),
+     * use a tighter overlap threshold (`IoU >= 0.35` or `containment >= 0.65`) so two
+     * partial reads of the same bubble never get rendered on top of each other.
+     */
+    private fun isSameBubbleOverlap(
+        a: TranslationBlock,
+        aBox: IntArray,
+        b: TranslationBlock,
+        bBox: IntArray,
+    ): Boolean {
+        val aParent = a.toParentIntBox() ?: return false
+        val bParent = b.toParentIntBox() ?: return false
+        if (BoxGeometry.iou(aParent, bParent) < 0.80f) return false
+        if (BoxGeometry.iou(aBox, bBox) >= 0.35f) return true
+        val minArea = minOf(BoxGeometry.bboxArea(aBox), BoxGeometry.bboxArea(bBox))
+        return minArea > 0 && BoxGeometry.intersectionArea(aBox, bBox).toFloat() / minArea.toFloat() >= 0.65f
+    }
+
+    private fun TranslationBlock.toParentIntBox(): IntArray? =
+        if (parentWidth <= 0f || parentHeight <= 0f) {
+            null
+        } else {
+            intArrayOf(
+                parentX.toInt(),
+                parentY.toInt(),
+                (parentX + parentWidth).toInt(),
+                (parentY + parentHeight).toInt(),
+            ).takeIf { it.isValid() }
+        }
 
     private fun TranslationBlock.toIntBox(): IntArray? =
         if (width <= 0f || height <= 0f) {

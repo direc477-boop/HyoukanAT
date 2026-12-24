@@ -40,6 +40,7 @@ data class PageTranslation(
     // A coloring failure never fails the page (mirrors the inpaint fallback
     // contract): the reader keeps showing the uncolored translated page.
     override var coloringStatus: String = StageStatus.PENDING,
+    override var upscalingStatus: String = StageStatus.PENDING,
     override var ocrError: String? = null,
     override var translationError: String? = null,
     override var inpaintError: String? = null,
@@ -241,6 +242,7 @@ data class PageTranslation(
 
     fun resetColoring() {
         coloringStatus = StageStatus.PENDING
+        upscalingStatus = StageStatus.PENDING
         coloringError = null
         coloredImageName = null
         coloredImageContentHash = null

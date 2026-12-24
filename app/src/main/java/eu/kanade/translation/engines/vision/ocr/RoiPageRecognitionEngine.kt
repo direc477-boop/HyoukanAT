@@ -1286,6 +1286,7 @@ class RoiPageRecognitionEngine(
         }
         val sfxFilteredBlocks = run {
             val allowSfx = resolveIncludeSfx()
+            val isLatinSourceLang = language in LATIN_SOURCE_LANGUAGES
             val (droppedSfx, kept) = filteredBlocks.partition { block ->
                 val isStandaloneFreeText = block.label == 2 &&
                     block.parentWidth <= 0f &&
@@ -1294,6 +1295,10 @@ class RoiPageRecognitionEngine(
                 if (!isStandaloneFreeText) {
                     false
                 } else if (!allowSfx) {
+                    true
+                } else if (isLatinSourceLang && isResidualCjkSfx(block.text)) {
+                    // English/Latin scans often retain raw Japanese/CJK hand-drawn SFX over art;
+                    // multilingual OCR reads them and translators emit garbled words.
                     true
                 } else {
                     // Even with SFX enabled, skip tiny low-confidence 1-2 char SFX over art
@@ -2039,9 +2044,50 @@ class RoiPageRecognitionEngine(
             }
         }
 
+        private val LATIN_SOURCE_LANGUAGES: Set<TextRecognizerLanguage> = setOf(
+            TextRecognizerLanguage.ENGLISH,
+        )
+
+        /**
+         * Returns true when [text] is residual Japanese/CJK SFX (kana/han characters with
+         * no real Latin word of length >= 2), e.g. `はあ`, `どぴゅ`, `ずん` left over in
+         * English manga scans.
+         */
+        internal fun isResidualCjkSfx(text: String): Boolean {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return false
+            var cjkCount = 0
+            var letterCount = 0
+            var latinRun = 0
+            var maxLatinRun = 0
+            for (ch in trimmed) {
+                val code = ch.code
+                val isCjkOrKana = (code in 0x3040..0x30FF) || // Hiragana & Katakana
+                    (code in 0x4E00..0x9FFF) || // CJK Unified Ideographs
+                    (code in 0xFF66..0xFF9F) // Half-width Katakana
+                if (isCjkOrKana) {
+                    cjkCount++
+                    letterCount++
+                    latinRun = 0
+                } else if ((ch in 'A'..'Z') || (ch in 'a'..'z')) {
+                    letterCount++
+                    latinRun++
+                    if (latinRun > maxLatinRun) maxLatinRun = latinRun
+                } else {
+                    latinRun = 0
+                }
+            }
+            if (cjkCount == 0 || letterCount == 0) return false
+            // Drop when there is no real Latin word (<= 2 consecutive Latin letters)
+            // and at least 40% of letters are CJK/kana.
+            return maxLatinRun <= 2 && (cjkCount.toFloat() / letterCount.toFloat() >= 0.40f)
+        }
+
+        // Shadow contrast stretch (12..155 -> 0..255 with gamma 0.42) so dim gray italic
+        // paragraphs on dark pages (e.g. story-art captions on black) become crisp white-on-black.
         private val DARK_GAMMA_LUT: IntArray = IntArray(256) { v ->
-            val norm = v / 255.0
-            (Math.pow(norm, 0.45) * 255.0 + 0.5).toInt().coerceIn(0, 255)
+            val stretched = ((v - 12.0) / (155.0 - 12.0)).coerceIn(0.0, 1.0)
+            (Math.pow(stretched, 0.42) * 255.0 + 0.5).toInt().coerceIn(0, 255)
         }
 
         internal fun isDarkDominatedBitmap(bitmap: Bitmap): Boolean {
@@ -2072,10 +2118,11 @@ class RoiPageRecognitionEngine(
             baseDetections: List<Detection>,
             detector: OnnxPageTextDetector,
         ): List<Detection> {
-            if (WebtoonSlidingDetector.isTallImage(bitmap.width, bitmap.height)) return baseDetections
             if (!isDarkDominatedBitmap(bitmap)) return baseDetections
             val w = bitmap.width
             val h = bitmap.height
+            // Guard against huge multi-megapixel tall webtoons causing OOM during boost copy.
+            if (w.toLong() * h.toLong() > 16_000_000L) return baseDetections
             val pixels = IntArray(w * h)
             bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
             for (i in pixels.indices) {
@@ -2087,7 +2134,11 @@ class RoiPageRecognitionEngine(
             }
             val boosted = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
             val extra = try {
-                detector.detect(boosted)
+                if (WebtoonSlidingDetector.isTallImage(w, h)) {
+                    WebtoonSlidingDetector.detectSliding(boosted) { detector.detect(it) }
+                } else {
+                    detector.detect(boosted)
+                }
             } catch (_: Throwable) {
                 emptyList()
             } finally {
@@ -2096,7 +2147,7 @@ class RoiPageRecognitionEngine(
             if (extra.isEmpty()) return baseDetections
             val rescued = extra.filter { cand ->
                 (cand.label == 1 || cand.label == 2) &&
-                    cand.score >= 0.45f &&
+                    cand.score >= 0.38f &&
                     baseDetections.none { existing ->
                         (existing.label == 1 || existing.label == 2) &&
                             BoxGeometry.iou(existing.bbox, cand.bbox) >= 0.25f

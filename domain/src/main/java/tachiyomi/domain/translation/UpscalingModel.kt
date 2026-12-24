@@ -24,7 +24,7 @@ enum class UpscalingModel(
         prefValue = "MODERN_SPANIMATION_V1_2X",
         scale = 2,
         onnxAssetPath = "models/upscaling/2x_modern_spanimation_v1.onnx",
-        tfliteAssetPath = "models/upscaling/2x_modern_spanimation_v1_w8a8.tflite",
+        tfliteAssetPath = "models/upscaling/2x_modern_spanimation_v1_w8a16.tflite",
         fileNameStem = "2x_modern_spanimation_v1",
     ),
     ANI4K_V2_COMPACT_2X(

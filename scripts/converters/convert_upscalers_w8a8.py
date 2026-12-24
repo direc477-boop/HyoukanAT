@@ -30,23 +30,64 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def build_representative_dataset(tile_size: int, count: int = 36):
+def build_representative_dataset(tile_size: int, count: int = 64, calib_dir: Path | None = None):
     rng = np.random.default_rng(seed=202604)
+    samples: list[np.ndarray] = []
+
+    # 1. Explicit anchor tiles: pure white, pure black, mid-gray, high-contrast lineart
+    samples.append(np.ones((tile_size, tile_size, 3), dtype=np.float32))
+    samples.append(np.zeros((tile_size, tile_size, 3), dtype=np.float32))
+    samples.append(np.full((tile_size, tile_size, 3), 0.5, dtype=np.float32))
+    grid = np.ones((tile_size, tile_size, 3), dtype=np.float32)
+    grid[::10, :, :] = 0.0
+    grid[:, ::14, :] = 0.0
+    samples.append(grid)
+
+    # 2. Real manga/anime patches when a calibration directory is available
+    if calib_dir is not None and calib_dir.is_dir():
+        try:
+            from PIL import Image
+            img_files = sorted(
+                [p for p in calib_dir.rglob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") and "orig" in p.name.lower()]
+            )
+            if not img_files:
+                img_files = sorted(
+                    [p for p in calib_dir.rglob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")]
+                )
+            target_real = max(0, count - len(samples) - 12)
+            if img_files and target_real > 0:
+                per_img = max(1, (target_real + len(img_files) - 1) // len(img_files))
+                for p in img_files:
+                    if len(samples) >= count - 12:
+                        break
+                    try:
+                        im = Image.open(p).convert("RGB")
+                        w, h = im.size
+                        if w < tile_size or h < tile_size:
+                            im = im.resize((max(w, tile_size), max(h, tile_size)), Image.BICUBIC)
+                            w, h = im.size
+                        arr = np.asarray(im, dtype=np.float32) / 255.0
+                        for _ in range(per_img):
+                            if len(samples) >= count - 12:
+                                break
+                            y0 = int(rng.integers(0, h - tile_size + 1))
+                            x0 = int(rng.integers(0, w - tile_size + 1))
+                            samples.append(arr[y0 : y0 + tile_size, x0 : x0 + tile_size, :].copy())
+                    except Exception:
+                        continue
+        except ImportError:
+            pass
+
+    # 3. Realistic synthetic B&W screentones + smooth color gradients to fill remaining slots
     yy, xx = np.mgrid[0:tile_size, 0:tile_size].astype(np.float32)
-    for i in range(count):
-        if i == 0:
-            img = np.ones((tile_size, tile_size, 3), dtype=np.float32)
-            img[::12, :, :] = 0.0
-            img[:, ::16, :] = 0.0
-        elif i == 1:
-            img = np.zeros((tile_size, tile_size, 3), dtype=np.float32)
-            img[tile_size // 4 : 3 * tile_size // 4, ::8, :] = 1.0
-        elif i < 14:
-            freq = 0.45 + 0.14 * i
+    idx = 0
+    while len(samples) < count:
+        if idx % 3 == 0:
+            freq = 0.45 + 0.14 * (idx % 10)
             tone = 0.5 + 0.5 * np.sin(xx * freq) * np.sin(yy * freq)
             gray = np.clip(tone * 0.85 + 0.15 * rng.uniform(0.0, 1.0), 0.0, 1.0)
             img = np.stack([gray, gray, gray], axis=-1).astype(np.float32)
-        elif i < 26:
+        elif idx % 3 == 1:
             gx = xx / max(1, tile_size - 1)
             gy = yy / max(1, tile_size - 1)
             c0 = np.clip(gx * rng.uniform(0.5, 1.0) + rng.uniform(0.0, 0.25), 0.0, 1.0)
@@ -54,7 +95,17 @@ def build_representative_dataset(tile_size: int, count: int = 36):
             c2 = np.clip((1.0 - gx) * rng.uniform(0.5, 1.0), 0.0, 1.0)
             img = np.stack([c0, c1, c2], axis=-1).astype(np.float32)
         else:
-            img = rng.uniform(0.0, 1.0, size=(tile_size, tile_size, 3)).astype(np.float32)
+            # High-contrast B&W manga panel simulation (white background + black strokes + gray tone)
+            img = np.ones((tile_size, tile_size, 3), dtype=np.float32)
+            r0 = int(rng.integers(8, tile_size // 2))
+            r1 = int(rng.integers(tile_size // 2, tile_size - 4))
+            img[r0:r1, 8 : tile_size - 8, :] = float(rng.uniform(0.15, 0.85))
+            img[r0 : r0 + 3, :, :] = 0.0
+            img[r1 - 3 : r1, :, :] = 0.0
+        samples.append(img)
+        idx += 1
+
+    for img in samples[:count]:
         yield [img[np.newaxis, ...]]
 
 
@@ -143,8 +194,11 @@ def build_tf_module_from_onnx(model_onnx: onnx.ModelProto, tile_size: int) -> tf
                     x = tensors[node.input[0]]
                     slope = np_scalars[node.input[1]].astype(np.float32).reshape(-1)
                     alpha = tf.constant(slope, dtype=tf.float32)
-                    # Pure TFLite INT8 compatible PReLU: relu(x) - alpha * relu(-x)
-                    y = tf.nn.relu(x) - alpha * tf.nn.relu(-x)
+                    # Pure INT8 NPU-native PReLU decomposition (ZERO NEG / ZERO DEQUANTIZE ops):
+                    #   pos = relu(x); y = pos + alpha * (x - pos)
+                    # For x >= 0: x + alpha*0 = x. For x < 0: 0 + alpha*x = alpha*x.
+                    pos = tf.nn.relu(x)
+                    y = tf.add(pos, tf.multiply(alpha, tf.subtract(x, pos)))
                     tensors[node.output[0]] = y
                 elif op == "Relu":
                     tensors[node.output[0]] = tf.nn.relu(tensors[node.input[0]])
@@ -194,15 +248,20 @@ def build_tf_module_from_onnx(model_onnx: onnx.ModelProto, tile_size: int) -> tf
                     x = tensors[node.input[0]]
                     blocksize = int(attrs["blocksize"])
                     mode = attrs.get("mode", "DCR")
+                    h_in = int(x.shape[1])
+                    w_in = int(x.shape[2])
                     c_in = int(x.shape[-1])
                     c_out = c_in // (blocksize * blocksize)
                     if mode == "CRD":
-                        # PyTorch PixelShuffle (CRD): channel order is c*r*r + y*r + x
-                        # TF depth_to_space expects DCR: (y*r + x)*c_out + c
-                        perm = [c * blocksize * blocksize + y * blocksize + z
-                                for y in range(blocksize) for z in range(blocksize) for c in range(c_out)]
-                        x = tf.gather(x, perm, axis=-1)
-                    tensors[node.output[0]] = tf.nn.depth_to_space(x, block_size=blocksize)
+                        # Pure Reshape + Transpose + Reshape (matches QuickSRNetLarge, zero GATHER/DEPTH_TO_SPACE,
+                        # and supports both W8A8 and W8A16 quantization on Qualcomm QNN HTP).
+                        x = tf.reshape(x, [1, h_in, w_in, c_out, blocksize, blocksize])
+                        x = tf.transpose(x, [0, 1, 4, 2, 5, 3])
+                        tensors[node.output[0]] = tf.reshape(x, [1, h_in * blocksize, w_in * blocksize, c_out])
+                    else:
+                        x = tf.reshape(x, [1, h_in, w_in, blocksize, blocksize, c_out])
+                        x = tf.transpose(x, [0, 1, 3, 2, 4, 5])
+                        tensors[node.output[0]] = tf.reshape(x, [1, h_in * blocksize, w_in * blocksize, c_out])
                 else:
                     raise NotImplementedError(f"Unsupported ONNX op: {op}")
 
@@ -212,32 +271,50 @@ def build_tf_module_from_onnx(model_onnx: onnx.ModelProto, tile_size: int) -> tf
     return OnnxUpscalerTF()
 
 
-def convert_one(source_onnx: Path, out_tflite: Path, tile_size: int = 128) -> dict:
+def convert_one(
+    source_onnx: Path,
+    out_tflite: Path,
+    tile_size: int = 128,
+    calib_dir: Path | None = None,
+    use_w8a16: bool = False,
+) -> dict:
     model_onnx = onnx.load(str(source_onnx))
     tf_module = build_tf_module_from_onnx(model_onnx, tile_size)
     concrete = tf_module.__call__.get_concrete_function()
 
-    # Check FP32 parity against ONNX first
-    rng = np.random.default_rng(seed=1337)
-    sample_nchw = rng.uniform(0.0, 1.0, size=(1, 3, tile_size, tile_size)).astype(np.float32)
+    # Check FP32 parity against ONNX first (using high-contrast manga-like pattern + white margin)
+    yy, xx = np.mgrid[0:tile_size, 0:tile_size].astype(np.float32)
+    tone = 0.5 + 0.5 * np.sin(xx * 0.8) * np.sin(yy * 0.8)
+    sample_nhwc = np.ones((1, tile_size, tile_size, 3), dtype=np.float32)
+    sample_nhwc[0, 16:112, 16:112, :] = np.stack([tone, tone, tone], axis=-1)[16:112, 16:112, :]
+    sample_nhwc[0, 16:20, :, :] = 0.0
+    sample_nhwc[0, 108:112, :, :] = 0.0
+    sample_nchw = np.transpose(sample_nhwc, (0, 3, 1, 2)).copy()
+
     sess = ort.InferenceSession(str(source_onnx), providers=["CPUExecutionProvider"])
     in_name = sess.get_inputs()[0].name
     onnx_ref = np.clip(sess.run(None, {in_name: sample_nchw})[0], 0.0, 1.0)
 
-    sample_nhwc = np.transpose(sample_nchw, (0, 2, 3, 1)).copy()
     tf_fp32_out = concrete(tf.constant(sample_nhwc))["output"].numpy()
     tf_fp32_nchw = np.transpose(tf_fp32_out, (0, 3, 1, 2))
     fp32_mae = float(np.mean(np.abs(tf_fp32_nchw - onnx_ref)))
     if fp32_mae > 1e-3:
         raise RuntimeError(f"FP32 graph mismatch for {source_onnx.name}: MAE={fp32_mae:.6f}")
 
-    # Quantize to W8A8 (INT8 ops, UINT8 I/O)
+    # Quantize to W8A16 (for wide-dynamic-range attention networks like SPAN) or W8A8 (UINT8 I/O)
     converter = tf.lite.TFLiteConverter.from_concrete_functions([concrete], tf_module)
     converter.optimizations = [tf.lite.Optimize.DEFAULT]
-    converter.representative_dataset = lambda: build_representative_dataset(tile_size, count=36)
-    converter.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS_INT8]
-    converter.inference_input_type = tf.uint8
-    converter.inference_output_type = tf.uint8
+    converter.representative_dataset = lambda: build_representative_dataset(tile_size, count=64, calib_dir=calib_dir)
+    if use_w8a16:
+        converter.target_spec.supported_ops = [
+            tf.lite.OpsSet.EXPERIMENTAL_TFLITE_BUILTINS_ACTIVATIONS_INT16_WEIGHTS_INT8
+        ]
+        converter.inference_input_type = tf.float32
+        converter.inference_output_type = tf.float32
+    else:
+        converter.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS_INT8]
+        converter.inference_input_type = tf.uint8
+        converter.inference_output_type = tf.uint8
     tflite_bytes = converter.convert()
 
     out_tflite.parent.mkdir(parents=True, exist_ok=True)
@@ -249,21 +326,38 @@ def convert_one(source_onnx: Path, out_tflite: Path, tile_size: int = 128) -> di
     flex_ops = [op for op in ops if op.startswith("Flex")]
     if flex_ops:
         raise RuntimeError(f"Prohibited Flex ops in {out_tflite.name}: {flex_ops}")
+    if not use_w8a16 and ("NEG" in ops or "DEQUANTIZE" in ops):
+        raise RuntimeError(f"Unexpected CPU-fallback ops in {out_tflite.name}: {ops}")
 
     in_det = interp.get_input_details()[0]
     out_det = interp.get_output_details()[0]
-    sample_u8 = np.clip(np.round(sample_nhwc * 255.0), 0, 255).astype(np.uint8)
-    interp.set_tensor(in_det["index"], sample_u8)
+    if in_det["dtype"] == np.uint8:
+        sample_in = np.clip(np.round(sample_nhwc * 255.0), 0, 255).astype(np.uint8)
+        white_in = np.full((1, tile_size, tile_size, 3), 255, dtype=np.uint8)
+    else:
+        sample_in = sample_nhwc.astype(np.float32)
+        white_in = np.ones((1, tile_size, tile_size, 3), dtype=np.float32)
+
+    interp.set_tensor(in_det["index"], sample_in)
     interp.invoke()
-    out_u8 = interp.get_tensor(out_det["index"]).astype(np.float32) / 255.0
-    out_nchw = np.transpose(out_u8, (0, 3, 1, 2))
+    raw_out = interp.get_tensor(out_det["index"])
+    out_f32 = (raw_out.astype(np.float32) / 255.0) if out_det["dtype"] == np.uint8 else raw_out.astype(np.float32)
+    out_nchw = np.transpose(out_f32, (0, 3, 1, 2))
     diff = np.abs(out_nchw - onnx_ref)
     mse = float(np.mean(diff ** 2))
     psnr = float(10.0 * np.log10(1.0 / max(mse, 1e-12)))
 
+    # Pure white-point sanity check ([255,255,255] -> expected ~[255,255,255])
+    interp.set_tensor(in_det["index"], white_in)
+    interp.invoke()
+    w_raw = interp.get_tensor(out_det["index"])[0]
+    w_255 = w_raw.astype(np.float32) if out_det["dtype"] == np.uint8 else (w_raw.astype(np.float32) * 255.0)
+    white_rgb = [round(float(w_255[:, :, c].mean()), 1) for c in range(3)]
+
     return {
         "source": source_onnx.name,
         "output": out_tflite.name,
+        "quant_mode": "w8a16" if use_w8a16 else "w8a8",
         "size_bytes": out_tflite.stat().st_size,
         "sha256": sha256_file(out_tflite),
         "input": {"shape": [int(v) for v in in_det["shape"]], "dtype": str(in_det["dtype"])},
@@ -272,6 +366,7 @@ def convert_one(source_onnx: Path, out_tflite: Path, tile_size: int = 128) -> di
         "fp32_mae_vs_onnx": round(fp32_mae, 6),
         "w8a8_mae_vs_onnx": round(float(diff.mean()), 6),
         "w8a8_psnr_db": round(psnr, 2),
+        "white_out_rgb": white_rgb,
     }
 
 
@@ -280,6 +375,7 @@ def main() -> int:
     parser.add_argument("--source", type=Path, default=None, help="Single ONNX model to convert")
     parser.add_argument("--output", type=Path, default=None, help="Output .tflite path")
     parser.add_argument("--all-in-dir", type=Path, default=None, help="Convert all 5 ONNX upscalers in directory")
+    parser.add_argument("--calib-dir", type=Path, default=None, help="Optional directory of real manga/anime images for calibration")
     parser.add_argument("--tile-size", type=int, default=128)
     args = parser.parse_args()
 
@@ -294,15 +390,17 @@ def main() -> int:
         ]
         for name in targets:
             src = args.all_in_dir / name
-            dst = args.all_in_dir / (src.stem + "_w8a8.tflite")
-            results.append(convert_one(src, dst, tile_size=args.tile_size))
+            use_w8a16 = "span" in name.lower()
+            suffix = "_w8a16.tflite" if use_w8a16 else "_w8a8.tflite"
+            dst = args.all_in_dir / (src.stem + suffix)
+            results.append(convert_one(src, dst, tile_size=args.tile_size, calib_dir=args.calib_dir, use_w8a16=use_w8a16))
     elif args.source is not None and args.output is not None:
         src = args.source
         tmp_onnx: Path | None = None
         if src.suffix.lower() != ".onnx":
             import subprocess
             import sys
-            tmp_onnx = args.output.with_name(args.output.stem.replace("_w8a8", "") + ".onnx")
+            tmp_onnx = args.output.with_name(args.output.stem.replace("_w8a16", "").replace("_w8a8", "") + ".onnx")
             onnx_converter = Path(__file__).with_name("convert_upscaler_onnx.py")
             subprocess.run(
                 [sys.executable, str(onnx_converter), "--source", str(src), "--output", str(tmp_onnx)],
@@ -310,7 +408,8 @@ def main() -> int:
             )
             src = tmp_onnx
         try:
-            results.append(convert_one(src, args.output, tile_size=args.tile_size))
+            use_w8a16 = "span" in args.output.name.lower() or "span" in src.name.lower()
+            results.append(convert_one(src, args.output, tile_size=args.tile_size, calib_dir=args.calib_dir, use_w8a16=use_w8a16))
         finally:
             if tmp_onnx is not None and tmp_onnx.exists():
                 tmp_onnx.unlink(missing_ok=True)

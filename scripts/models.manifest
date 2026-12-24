@@ -351,8 +351,8 @@
     },
     {
       "path": "upscaling/2x_ani4k_v2_compact_w8a8.tflite",
-      "size_bytes": 659136,
-      "sha256": "d30da3ab3a608fdb162f27aef89c1a63f27972c66be37acd3ccb65b7ffb90b71",
+      "size_bytes": 652832,
+      "sha256": "6c75d82bdab3aa181bf6bab12592ac182e090f6407152c7c3590f5536d445acf",
       "source_url": "https://github.com/Sirosky/Upscale-Hub/releases/download/Ani4K-v2/2x_Ani4Kv2_G6i2_Compact_107500_fp32.onnx",
       "convert": {
         "script": "scripts/converters/convert_upscalers_w8a8.py",
@@ -363,8 +363,8 @@
     },
     {
       "path": "upscaling/2x_animejanai_hd_v3_compact_w8a8.tflite",
-      "size_bytes": 659544,
-      "sha256": "a352788f84acc69bf33cadeb978641e9b5b1297d77159b571c42e749c947c9b3",
+      "size_bytes": 653240,
+      "sha256": "8d186fb4d605c923707207c3f0552b30e85cf2863a78fd82bc9651513dd6783f",
       "source_url": "https://github.com/the-database/mpv-upscale-2x_animejanai/releases/download/3.0.0/2x_AnimeJaNai_HD_V3_ModelsOnly.zip",
       "convert": {
         "script": "scripts/converters/convert_upscalers_w8a8.py",
@@ -374,9 +374,9 @@
       }
     },
     {
-      "path": "upscaling/2x_modern_spanimation_v1_w8a8.tflite",
-      "size_bytes": 783088,
-      "sha256": "b8bbfe4d4bd0c65cab4179d8c8d8d8410cb3473f7e697a55740ad1d7b53dc88b",
+      "path": "upscaling/2x_modern_spanimation_v1_w8a16.tflite",
+      "size_bytes": 802176,
+      "sha256": "5e1375ea6edaed9b19f45de8bf41d13b380cb17ff2a35bf94f5554e75952834e",
       "source_url": "https://github.com/TNTwise/Models/releases/download/2x_ModernSpanimationV1/ONNX.zip",
       "convert": {
         "script": "scripts/converters/convert_upscalers_w8a8.py",
@@ -387,8 +387,8 @@
     },
     {
       "path": "upscaling/2x_realesrgan_animevideo_xsx2_w8a8.tflite",
-      "size_bytes": 659136,
-      "sha256": "4c3db03ae55d0e139cf01c3e37e458ffba5ad02146b2e279d01383660b35b957",
+      "size_bytes": 652832,
+      "sha256": "a80f6d3164a2b2f8c8f08333a89bf4b40c4eadcf215b02b96d69f6ce537042a4",
       "source_url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.3.0/RealESRGANv2-animevideo-xsx2.pth",
       "convert": {
         "script": "scripts/converters/convert_upscalers_w8a8.py",
@@ -399,8 +399,8 @@
     },
     {
       "path": "upscaling/4x_realesr_animevideov3_w8a8.tflite",
-      "size_bytes": 681024,
-      "sha256": "708b0742709b1373947f7b64f017e99e9f69f15c750ee189cfaf86cc396b2516",
+      "size_bytes": 674720,
+      "sha256": "31e508dc642f4774802f2d5e9f08d99ad00bf3f84a5750d21c12b507c9b730ab",
       "source_url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-animevideov3.pth",
       "convert": {
         "script": "scripts/converters/convert_upscalers_w8a8.py",

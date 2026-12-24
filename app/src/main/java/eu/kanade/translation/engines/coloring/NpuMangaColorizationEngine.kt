@@ -2,6 +2,8 @@ package eu.kanade.translation.engines.coloring
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
 import androidx.annotation.Keep
 import com.google.ai.edge.litert.Accelerator
 import com.google.ai.edge.litert.CompiledModel
@@ -14,6 +16,8 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.translation.TranslationPreferences
 import java.io.File
 import java.io.FileNotFoundException
+import kotlin.math.ceil
+import kotlin.math.max
 
 /** Universal Snapdragon Hexagon NPU MCV2 W8A8 route (JIT + compilation cache, no fallback). */
 @Keep
@@ -104,6 +108,12 @@ internal class NpuMangaColorizationEngine(
 
     @Synchronized
     override fun colorize(source: Bitmap, seed: Long): Bitmap {
+        if (session == null) {
+            throw IllegalStateException(
+                initFailure?.let { "MCV2 NPU colorization unavailable (no fallback): $it" }
+                    ?: "MCV2 NPU colorization unavailable (no fallback)",
+            )
+        }
         if (source.height > source.width * 2 && source.width >= MINIMUM_CONTENT_DIMENSION) {
             return MangaColorizationImageProcessing.colorizeTallStripTiled(source) { tile ->
                 colorizeSingleFrame(tile)
@@ -118,6 +128,28 @@ internal class NpuMangaColorizationEngine(
             initFailure?.let { "MCV2 NPU colorization unavailable (no fallback): $it" }
                 ?: "MCV2 NPU colorization unavailable (no fallback)",
         )
+        val initialLetterbox = MangaColorizationLetterbox.fit(source.width, source.height, INPUT_WIDTH, INPUT_HEIGHT)
+        if (initialLetterbox.requiresCpuFallback) {
+            val (paddedW, paddedH) = computePaddedDimensions(source.width, source.height)
+            val padded = Bitmap.createBitmap(paddedW, paddedH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(padded)
+            canvas.drawColor(Color.WHITE)
+            canvas.drawBitmap(source, 0f, 0f, null)
+            return try {
+                val coloredPadded = colorizeSingleFrameInternal(active, padded)
+                try {
+                    Bitmap.createBitmap(coloredPadded, 0, 0, source.width, source.height)
+                } finally {
+                    if (coloredPadded !== padded && !coloredPadded.isRecycled) coloredPadded.recycle()
+                }
+            } finally {
+                if (!padded.isRecycled) padded.recycle()
+            }
+        }
+        return colorizeSingleFrameInternal(active, source)
+    }
+
+    private fun colorizeSingleFrameInternal(active: Session, source: Bitmap): Bitmap {
         val letterbox = MangaColorizationLetterbox.fit(source.width, source.height, INPUT_WIDTH, INPUT_HEIGHT)
         check(!letterbox.requiresCpuFallback) {
             "MCV2 NPU colorization does not support pages below " +
@@ -391,6 +423,30 @@ internal class NpuMangaColorizationEngine(
         const val OUTPUT_FLOAT_COUNT = INPUT_WIDTH * INPUT_HEIGHT * 3
 
         const val MINIMUM_CONTENT_DIMENSION = 192
+        private const val LETTERBOX_MIN_CONTENT_DIMENSION = 256
+
+        /**
+         * Computes minimal white-padded dimensions `(paddedW, paddedH)` so thin strips
+         * (e.g. 1125x100) satisfy `MangaColorizationLetterbox.fit(...).requiresCpuFallback == false`.
+         */
+        internal fun computePaddedDimensions(srcWidth: Int, srcHeight: Int): Pair<Int, Int> {
+            val targetMin = LETTERBOX_MIN_CONTENT_DIMENSION
+            val minW = max(
+                srcWidth,
+                max(
+                    targetMin,
+                    ceil(srcHeight.toDouble() * targetMin / INPUT_HEIGHT).toInt(),
+                ),
+            )
+            val minH = max(
+                srcHeight,
+                max(
+                    targetMin,
+                    ceil(srcWidth.toDouble() * targetMin / INPUT_WIDTH).toInt(),
+                ),
+            )
+            return minW to minH
+        }
 
         val REQUIRED_LIBRARIES = listOf(
             "libQnnHtp.so",

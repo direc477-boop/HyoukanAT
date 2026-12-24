@@ -205,6 +205,23 @@ class RoiPageRecognitionEngine(
         return ignoreScanlatorWatermarks
     }
 
+    @Volatile
+    private var includeSfx: Boolean = true
+
+    @Volatile
+    private var includeSfxResolved: Boolean = false
+    private fun resolveIncludeSfx(): Boolean {
+        if (includeSfxResolved) return includeSfx
+        val prefs = try {
+            Injekt.get<tachiyomi.domain.translation.TranslationPreferences>()
+        } catch (_: Throwable) {
+            null
+        }
+        includeSfx = prefs?.translationIncludeSfx()?.get() ?: true
+        includeSfxResolved = true
+        return includeSfx
+    }
+
     // cached reading-order pref (AUTO derives RTL from source
     // language). Resolved lazily to avoid an Injekt cycle during init.
     @Volatile
@@ -706,13 +723,14 @@ class RoiPageRecognitionEngine(
                 )
                 openRecognitionSpan = detectSpan
                 val detectStart = System.nanoTime()
-                val detections = try {
+                val rawDetections = try {
                     WebtoonSlidingDetector.detectSliding(bitmap) { localDetector.detect(it) }
                 } catch (t: Throwable) {
                     detectSpan.end(TranslationTraceOutcome.FAILURE, error = t)
                     openRecognitionSpan = null
                     throw t
                 }
+                val detections = maybeBoostDarkPageDetections(bitmap, rawDetections, localDetector)
                 detectSpan.end(
                     TranslationTraceOutcome.SUCCESS,
                     items = detections.size,
@@ -785,7 +803,7 @@ class RoiPageRecognitionEngine(
                         }
                     }.getOrDefault(emptyList())
                 }.orEmpty()
-                val detectedPanels = if (isTallStrip || !effectiveRtlPreview) {
+                val detectedPanels = if (isTallStrip) {
                     null
                 } else {
                     panelDetector?.let { pd ->
@@ -990,12 +1008,63 @@ class RoiPageRecognitionEngine(
                         }
                     }
 
+                    val emptyMlKitIndices = if (engine is MlKitRoiOcrEngine) {
+                        primaryBatchIndices.filter { idx -> rawTextsByIndex[idx].isBlank() }
+                    } else {
+                        emptyList()
+                    }
+                    val mlKitFallbackCoordinator = if (emptyMlKitIndices.isNotEmpty()) {
+                        ensureHybridPaddleFallback()
+                    } else {
+                        null
+                    }
+                    if (emptyMlKitIndices.isNotEmpty() && mlKitFallbackCoordinator != null && !closed) {
+                        val fallbackDetections = emptyMlKitIndices.map { filteredDetections[it] }
+                        val pageGeneration = PaddleOcrPageGeneration(
+                            pageId = "mlkit-multilingual-fallback",
+                            generation = paddlePageGenerationCounter.incrementAndGet(),
+                        )
+                        val fallbackResults = runCatching {
+                            mlKitFallbackCoordinator.recognizePage(
+                                pageGeneration = pageGeneration,
+                                bitmap = bitmap,
+                                detections = fallbackDetections,
+                                paddleDet = paddleDet ?: hybridPaddleDet,
+                                language = TextRecognizerLanguage.JAPANESE,
+                                isVerticalLanguage = true,
+                                mode = PaddlePageOcrMode.MANUAL,
+                                isClosed = { closed },
+                            )
+                        }.getOrDefault(emptyList())
+                        var recovered = 0
+                        emptyMlKitIndices.forEachIndexed { localIdx, origIdx ->
+                            val candidate = fallbackResults.getOrNull(localIdx)?.text.orEmpty().trim()
+                            if (candidate.isNotBlank() &&
+                                (OcrTextFilter.isUsable(candidate, language) ||
+                                    OcrTextFilter.isUsable(candidate, TextRecognizerLanguage.JAPANESE))
+                            ) {
+                                rawTextsByIndex[origIdx] = candidate
+                                recovered++
+                            }
+                        }
+                        if (recovered > 0) {
+                            logcat(LogPriority.INFO) {
+                                "ML Kit multilingual PaddleOCR fallback recovered $recovered/${emptyMlKitIndices.size} blank block(s)"
+                            }
+                        }
+                    }
+
                     for (i in filteredDetections.indices) {
                         val detection = filteredDetections[i]
                         val bbox = detection.bbox
                         val rawText = rawTextsByIndex[i]
                         val normalizedText = OcrTextFilter.normalizeRecognizedText(rawText, language)
-                        val text = if (OcrTextFilter.isUsable(normalizedText, language)) normalizedText else ""
+                        val text = when {
+                            OcrTextFilter.isUsable(normalizedText, language) -> normalizedText
+                            engine is MlKitRoiOcrEngine && i in emptyMlKitIndices &&
+                                OcrTextFilter.isUsable(normalizedText, TextRecognizerLanguage.JAPANESE) -> normalizedText
+                            else -> ""
+                        }
 
                         if (resolveDiagnostics()) {
                             logcat(LogPriority.INFO) {
@@ -1215,7 +1284,44 @@ class RoiPageRecognitionEngine(
         } else {
             dedupedBlocks
         }
-        pageTranslation.blocks.addAll(filteredBlocks)
+        val sfxFilteredBlocks = run {
+            val allowSfx = resolveIncludeSfx()
+            val (droppedSfx, kept) = filteredBlocks.partition { block ->
+                val isStandaloneFreeText = block.label == 2 &&
+                    block.parentWidth <= 0f &&
+                    block.parentHeight <= 0f &&
+                    block.segmentationMask == null
+                if (!isStandaloneFreeText) {
+                    false
+                } else if (!allowSfx) {
+                    true
+                } else {
+                    // Even with SFX enabled, skip tiny low-confidence 1-2 char SFX over art
+                    // to protect character faces from unnecessary inpainting smudges.
+                    block.score < 0.45f && block.text.trim().length <= 2
+                }
+            }
+            if (droppedSfx.isNotEmpty()) {
+                val droppedBoxes = droppedSfx.map { block ->
+                    intArrayOf(
+                        block.x.toInt(),
+                        block.y.toInt(),
+                        (block.x + block.width).toInt(),
+                        (block.y + block.height).toInt(),
+                    )
+                }
+                pageTranslation.allTextDetections = pageTranslation.allTextDetections.filterNot { det ->
+                    det.label == 2 && droppedBoxes.any { box ->
+                        BoxGeometry.iou(det.bbox, box) >= 0.85f
+                    }
+                }
+                logcat(LogPriority.INFO) {
+                    "SFX filter (includeSfx=$allowSfx) preserved ${droppedSfx.size} free-text/SFX region(s) untouched"
+                }
+            }
+            kept
+        }
+        pageTranslation.blocks.addAll(sfxFilteredBlocks)
         pageTranslation.ocrBlockCount = pageTranslation.blocks.size
         pageTranslation.ocrStatus = StageStatus.READY
         pageTranslation.updatedAt = System.currentTimeMillis()
@@ -1931,6 +2037,76 @@ class RoiPageRecognitionEngine(
                     .detectLanguage(recognizedTexts)
                 (detected ?: configuredLanguage) == TextRecognizerLanguage.JAPANESE
             }
+        }
+
+        private val DARK_GAMMA_LUT: IntArray = IntArray(256) { v ->
+            val norm = v / 255.0
+            (Math.pow(norm, 0.45) * 255.0 + 0.5).toInt().coerceIn(0, 255)
+        }
+
+        internal fun isDarkDominatedBitmap(bitmap: Bitmap): Boolean {
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w <= 0 || h <= 0) return false
+            val stepX = maxOf(1, w / 64)
+            val stepY = maxOf(1, h / 64)
+            var total = 0
+            var dark = 0
+            var y = 0
+            while (y < h) {
+                var x = 0
+                while (x < w) {
+                    val p = bitmap.getPixel(x, y)
+                    val luma = (((p shr 16) and 0xFF) * 77 + ((p shr 8) and 0xFF) * 150 + (p and 0xFF) * 29) shr 8
+                    total++
+                    if (luma < 40) dark++
+                    x += stepX
+                }
+                y += stepY
+            }
+            return total > 0 && dark.toFloat() / total.toFloat() >= 0.35f
+        }
+
+        internal fun maybeBoostDarkPageDetections(
+            bitmap: Bitmap,
+            baseDetections: List<Detection>,
+            detector: OnnxPageTextDetector,
+        ): List<Detection> {
+            if (WebtoonSlidingDetector.isTallImage(bitmap.width, bitmap.height)) return baseDetections
+            if (!isDarkDominatedBitmap(bitmap)) return baseDetections
+            val w = bitmap.width
+            val h = bitmap.height
+            val pixels = IntArray(w * h)
+            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+            for (i in pixels.indices) {
+                val p = pixels[i]
+                val r = DARK_GAMMA_LUT[(p shr 16) and 0xFF]
+                val g = DARK_GAMMA_LUT[(p shr 8) and 0xFF]
+                val b = DARK_GAMMA_LUT[p and 0xFF]
+                pixels[i] = (p and 0xFF000000.toInt()) or (r shl 16) or (g shl 8) or b
+            }
+            val boosted = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+            val extra = try {
+                detector.detect(boosted)
+            } catch (_: Throwable) {
+                emptyList()
+            } finally {
+                if (!boosted.isRecycled) boosted.recycle()
+            }
+            if (extra.isEmpty()) return baseDetections
+            val rescued = extra.filter { cand ->
+                (cand.label == 1 || cand.label == 2) &&
+                    cand.score >= 0.45f &&
+                    baseDetections.none { existing ->
+                        (existing.label == 1 || existing.label == 2) &&
+                            BoxGeometry.iou(existing.bbox, cand.bbox) >= 0.25f
+                    }
+            }
+            if (rescued.isEmpty()) return baseDetections
+            logcat(LogPriority.INFO) {
+                "Low-contrast dark-page boost rescued ${rescued.size} text detection(s)"
+            }
+            return baseDetections + rescued
         }
     }
 }

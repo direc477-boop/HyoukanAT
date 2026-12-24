@@ -131,7 +131,8 @@ internal class MultiModelUpscalingEngine(
 
         val tileOutSide = TILE_SIDE * scale
         val tilePixels = IntArray(TILE_SIDE * TILE_SIDE)
-        val tileInput = FloatArray(TILE_SIDE * TILE_SIDE * 3)
+        val tileInput = if (active.isUint8) null else FloatArray(TILE_SIDE * TILE_SIDE * 3)
+        val tileInputBytes = if (active.isUint8) ByteArray(TILE_SIDE * TILE_SIDE * 3) else null
         val cropBuffer = IntArray(tileOutSide * tileOutSide)
         val outputBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
 
@@ -144,33 +145,49 @@ internal class MultiModelUpscalingEngine(
                     val outCropW = (xs.cropEnd - xs.cropStart) * scale
 
                     source.getPixels(tilePixels, 0, tileW, xs.inStart, ys.inStart, tileW, tileH)
-                    if (active.isNchw) {
-                        packTileInputNchw(tilePixels, tileW, tileH, tileInput)
+                    if (active.isUint8) {
+                        val bytesIn = requireNotNull(tileInputBytes)
+                        packTileInputNhwcBytes(tilePixels, tileW, tileH, bytesIn)
+                        val bytesOut = active.runTileBytes(bytesIn)
+                        extractCroppedArgbNhwcBytes(
+                            tileOutput = bytesOut,
+                            tileOutSide = tileOutSide,
+                            cropStartX = xs.cropStart,
+                            cropStartY = ys.cropStart,
+                            outCropW = outCropW,
+                            outCropH = outCropH,
+                            destArgb = cropBuffer,
+                        )
                     } else {
-                        packTileInputNhwc(tilePixels, tileW, tileH, tileInput)
-                    }
+                        val floatsIn = requireNotNull(tileInput)
+                        if (active.isNchw) {
+                            packTileInputNchw(tilePixels, tileW, tileH, floatsIn)
+                        } else {
+                            packTileInputNhwc(tilePixels, tileW, tileH, floatsIn)
+                        }
 
-                    val tileOut = active.runTile(tileInput)
-                    if (active.isNchw) {
-                        extractCroppedArgbNchw(
-                            tileOutput = tileOut,
-                            tileOutSide = tileOutSide,
-                            cropStartX = xs.cropStart,
-                            cropStartY = ys.cropStart,
-                            outCropW = outCropW,
-                            outCropH = outCropH,
-                            destArgb = cropBuffer,
-                        )
-                    } else {
-                        extractCroppedArgbNhwc(
-                            tileOutput = tileOut,
-                            tileOutSide = tileOutSide,
-                            cropStartX = xs.cropStart,
-                            cropStartY = ys.cropStart,
-                            outCropW = outCropW,
-                            outCropH = outCropH,
-                            destArgb = cropBuffer,
-                        )
+                        val tileOut = active.runTile(floatsIn)
+                        if (active.isNchw) {
+                            extractCroppedArgbNchw(
+                                tileOutput = tileOut,
+                                tileOutSide = tileOutSide,
+                                cropStartX = xs.cropStart,
+                                cropStartY = ys.cropStart,
+                                outCropW = outCropW,
+                                outCropH = outCropH,
+                                destArgb = cropBuffer,
+                            )
+                        } else {
+                            extractCroppedArgbNhwc(
+                                tileOutput = tileOut,
+                                tileOutSide = tileOutSide,
+                                cropStartX = xs.cropStart,
+                                cropStartY = ys.cropStart,
+                                outCropW = outCropW,
+                                outCropH = outCropH,
+                                destArgb = cropBuffer,
+                            )
+                        }
                     }
 
                     outputBitmap.setPixels(
@@ -283,13 +300,66 @@ internal class MultiModelUpscalingEngine(
         }
     }
 
+    internal fun packTileInputNhwcBytes(pixels: IntArray, width: Int, height: Int, dest: ByteArray) {
+        for (y in 0 until TILE_SIDE) {
+            val srcY = min(y, height - 1)
+            val srcRow = srcY * width
+            val dstRow = y * TILE_SIDE
+            for (x in 0 until TILE_SIDE) {
+                val argb = pixels[srcRow + min(x, width - 1)]
+                val dst = (dstRow + x) * 3
+                dest[dst] = ((argb shr 16) and 0xFF).toByte()
+                dest[dst + 1] = ((argb shr 8) and 0xFF).toByte()
+                dest[dst + 2] = (argb and 0xFF).toByte()
+            }
+        }
+    }
+
+    internal fun extractCroppedArgbNhwcBytes(
+        tileOutput: ByteArray,
+        tileOutSide: Int,
+        cropStartX: Int,
+        cropStartY: Int,
+        outCropW: Int,
+        outCropH: Int,
+        destArgb: IntArray,
+    ) {
+        val srcBaseY = cropStartY * scale
+        val srcBaseX = cropStartX * scale
+        for (y in 0 until outCropH) {
+            val srcRow = (srcBaseY + y) * tileOutSide
+            val dstRow = y * outCropW
+            for (x in 0 until outCropW) {
+                val src = (srcRow + srcBaseX + x) * 3
+                var r = tileOutput[src].toInt() and 0xFF
+                var g = tileOutput[src + 1].toInt() and 0xFF
+                var b = tileOutput[src + 2].toInt() and 0xFF
+                // Subtle white-point snap for W8A8 quantized upscalers: restores
+                // pure white manga margins (~249-254 neutral) without altering pastels.
+                if (r >= 249 && g >= 249 && b >= 249) {
+                    val maxC = maxOf(r, g, b)
+                    val minC = minOf(r, g, b)
+                    if (maxC - minC <= 4) {
+                        r = 255
+                        g = 255
+                        b = 255
+                    }
+                }
+                destArgb[dstRow + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+    }
+
     internal class Dependencies(
         val openSession: () -> TileSession,
     ) {
         internal interface TileSession : AutoCloseable {
             val isNchw: Boolean
+            val isUint8: Boolean get() = false
             val backendLabel: String
             fun runTile(input: FloatArray): FloatArray
+            fun runTileBytes(input: ByteArray): ByteArray =
+                throw UnsupportedOperationException("UINT8 tile execution not supported by $backendLabel")
         }
 
         internal companion object {
@@ -365,6 +435,7 @@ internal class MultiModelUpscalingEngine(
     private class LiteRtTileSession private constructor(
         private val env: Environment,
         private val runner: LiteRtVisionRunner,
+        override val isUint8: Boolean,
     ) : Dependencies.TileSession {
 
         override val isNchw: Boolean = false
@@ -375,6 +446,14 @@ internal class MultiModelUpscalingEngine(
                 runner.writeInputFloats(0, input)
                 runner.runInference()
                 runner.readOutputFloats(0)
+            }
+        }
+
+        override fun runTileBytes(input: ByteArray): ByteArray {
+            return runner.runWithCpuRetry {
+                runner.writeInputBytes(0, input)
+                runner.runInference()
+                runner.readOutputBytes(0)
             }
         }
 
@@ -404,7 +483,8 @@ internal class MultiModelUpscalingEngine(
                         env = env,
                         preferNpu = DeviceCapability.supportsLiteRtNpu,
                     )
-                    LiteRtTileSession(env, runner)
+                    val isUint8 = modelFile.name.contains("w8a8", ignoreCase = true)
+                    LiteRtTileSession(env, runner, isUint8)
                 } catch (failure: Throwable) {
                     runCatching { env.close() }
                     throw failure

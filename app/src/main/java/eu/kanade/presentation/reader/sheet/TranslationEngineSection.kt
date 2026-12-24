@@ -138,6 +138,16 @@ private fun StandardEngineCard(
                 color = DesignTokens.TextMuted,
             )
         }
+
+        if (state.standardEngine == StandardEngine.MLKIT &&
+            state.translateFromLanguage.equals("CHINESE", ignoreCase = true)
+        ) {
+            Text(
+                text = "Aviso: ML Kit puede producir bucles en Chino Tradicional → Español. Recomendado: Google Translate o IA.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
     }
 }
 

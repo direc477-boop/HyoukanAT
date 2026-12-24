@@ -338,7 +338,7 @@ object TextLayoutPlanner {
         var size = startSize
         val step = 1f * scale
         val minSize = 8f * scale
-        val fractions = floatArrayOf(1.0f, 0.92f, 0.85f, 0.78f, 0.70f, 0.62f, 0.55f)
+        val fractions = floatArrayOf(1.0f, 0.92f, 0.85f, 0.78f, 0.70f, 0.62f, 0.55f, 0.48f, 0.42f)
         val boxCx = box.left + box.width() / 2f
         val boxCy = box.top + box.height() / 2f
 
@@ -712,6 +712,19 @@ object TextLayoutPlanner {
         var safeH = max(1f, baseH - safePad * 2f)
         var fontSize = binarySearchFontSize(text, safeW, safeH, baseW, isVertical, scale, measurer)
 
+        val freeTextConstraint = if (block.label == 2 && !hasParent && regionOverride == null && pageWidth > 0f && pageHeight > 0f) {
+            val maxExpandX = max(block.width * 0.45f, minLegible * 2.5f)
+            val maxExpandY = max(block.height * 0.55f, minLegible * 2.5f)
+            FloatRect(
+                left = (block.x - maxExpandX).coerceAtLeast(0f),
+                top = (block.y - maxExpandY).coerceAtLeast(0f),
+                right = (block.x + block.width + maxExpandX).coerceAtMost(pageWidth),
+                bottom = (block.y + block.height + maxExpandY).coerceAtMost(pageHeight),
+            )
+        } else {
+            null
+        }
+
         val grown = if (allowGrowth) {
             growIntoFreeSpaceIfNeeded(
                 text = text,
@@ -727,6 +740,7 @@ object TextLayoutPlanner {
                 minLegible = minLegible,
                 currentFont = fontSize,
                 measurer = measurer,
+                regionConstraint = freeTextConstraint,
             )
         } else {
             GrownBox(baseX, baseY, baseW, baseH, safeW, safeH, fontSize, grewRight = false, grewLeft = false)
@@ -778,27 +792,44 @@ object TextLayoutPlanner {
         }
         var clipRect: FloatRect? = null
 
-        // (3) Clip safety-net: if the final extent still overlaps an obstacle, clip
-        // to this block's own side of the obstacle. Reached only when free space is
-        // exhausted; guarantees the no-overlap invariant.
+        // (3) Clip safety-net: if the final extent still overlaps an obstacle, try
+        // shifting into adjacent free space first when slicing would crush the block
+        // into an unreadable micro-sliver; otherwise clip to this block's own side
+        // of the obstacle so the no-overlap invariant holds structurally.
         val safeLeft = baseX + safePad
         val safeTop = baseY + safePad
         val safeRight = baseX + baseW - safePad
         val safeBottom = baseY + baseH - safePad
         var clip = FloatRect(safeLeft, safeTop, safeRight, safeBottom)
         var neededClip = false
+        val minProtectedW = min(clip.width() * 0.65f, max(minLegible * 4f, clip.width() * 0.50f))
         for (obs in obstacles) {
             if (!clip.overlaps(obs)) continue
             val inter = clip.intersection(obs)
-            // Keep the half of `clip` on this block's centre side, removing exactly
-            // the overlapping sliver.
-            val centerX = baseX + baseW / 2f
-            clip = if (centerX < (obs.left + obs.right) / 2f) {
-                // Block is LEFT of the obstacle → drop the right sliver.
+            val centerX = clip.left + clip.width() / 2f
+            val sliced = if (centerX < (obs.left + obs.right) / 2f) {
                 FloatRect(clip.left, clip.top, min(clip.right, inter.left), clip.bottom)
             } else {
                 FloatRect(max(clip.left, inter.right), clip.top, clip.right, clip.bottom)
             }
+            if (!isVertical && pageWidth > 0f && sliced.width() < minProtectedW) {
+                val desiredW = max(minProtectedW, clip.width())
+                val candidate = if (centerX < (obs.left + obs.right) / 2f) {
+                    val right = (obs.left - MIN_GAP_PX).coerceAtLeast(0f)
+                    val left = (right - desiredW).coerceAtLeast(0f)
+                    FloatRect(left, clip.top, right, clip.bottom)
+                } else {
+                    val left = (obs.right + MIN_GAP_PX).coerceAtMost(pageWidth)
+                    val right = (left + desiredW).coerceAtMost(pageWidth)
+                    FloatRect(left, clip.top, right, clip.bottom)
+                }
+                if (candidate.width() > sliced.width() && obstacles.none { candidate.overlaps(it) }) {
+                    clip = candidate
+                    neededClip = true
+                    continue
+                }
+            }
+            clip = sliced
             neededClip = true
         }
         if (regionOverride == null && neededClip && clip.width() > MIN_GAP_PX && clip.height() > MIN_GAP_PX) {

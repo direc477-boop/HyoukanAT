@@ -28,6 +28,7 @@ internal object FontFittingAlgorithms {
     private const val RESHAPE_TALL_RATIO = 2.0f
     private const val RESHAPE_MIN_WIDTH_FACTOR = 1.5f
     private const val RESHAPE_MAX_WIDTH_FACTOR = 3.5f
+    private const val RESHAPE_FREE_TEXT_MAX_WIDTH_FACTOR = 2.0f
     private const val VERTICAL_CHAR_STEP = 1.05f
     private const val VERTICAL_COL_STEP = 1.25f
     private const val FIT_MAX_FONT_PX = 72f
@@ -115,7 +116,8 @@ internal object FontFittingAlgorithms {
             val area = baseW * baseH
             var newH = sqrt(area.toDouble()).toFloat()
             var newW = newH
-            newW = newW.coerceIn(baseW * RESHAPE_MIN_WIDTH_FACTOR, baseW * RESHAPE_MAX_WIDTH_FACTOR)
+            val maxWidthFactor = if (block.label == 2) RESHAPE_FREE_TEXT_MAX_WIDTH_FACTOR else RESHAPE_MAX_WIDTH_FACTOR
+            newW = newW.coerceIn(baseW * RESHAPE_MIN_WIDTH_FACTOR, baseW * maxWidthFactor)
             newH = area / newW
             // Symmetric re-centre on the original bubble centre (legacy behaviour);
             // placeBlock re-anchors away from a neighbour when one is present.

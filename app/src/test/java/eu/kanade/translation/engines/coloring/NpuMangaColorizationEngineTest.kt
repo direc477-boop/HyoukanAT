@@ -211,4 +211,18 @@ class NpuMangaColorizationEngineTest {
         NpuMangaColorizationEngine.MEDIATEK_REQUIRED_LIBRARIES.forEach { File(tempDir, it).writeBytes(byteArrayOf(1)) }
         NpuMangaColorizationEngine.Dependencies.dispatchPrecheck(tempDir, isMediaTek = true) shouldBe null
     }
+
+    @Test
+    fun `computePaddedDimensions lifts thin strips above NPU minimum content dimension`() {
+        val (paddedW, paddedH) = NpuMangaColorizationEngine.computePaddedDimensions(1125, 100)
+        val letterbox = MangaColorizationLetterbox.fit(
+            paddedW,
+            paddedH,
+            NpuMangaColorizationEngine.INPUT_WIDTH,
+            NpuMangaColorizationEngine.INPUT_HEIGHT,
+        )
+        letterbox.requiresCpuFallback shouldBe false
+        (paddedW >= 1125) shouldBe true
+        (paddedH >= 100) shouldBe true
+    }
 }

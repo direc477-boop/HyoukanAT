@@ -51,4 +51,23 @@ class PageColorDetectorTest {
         assertTrue(res.occupiedHueBins >= 4)
         assertTrue(res.circularHueStdDeg >= 20f)
     }
+
+    @Test
+    fun `grayscale page with localized vivid neon spot color accent is detected as already colored`() {
+        val w = 100
+        val h = 100
+        val pixels = IntArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            if (x in 40..54 && y in 40..54) {
+                // 2.25% vivid neon magenta accent (like a glowing phone on B&W art)
+                (0xFF shl 24) or (245 shl 16) or (25 shl 8) or 190
+            } else {
+                val g = ((x + y) * 3) and 0xFF
+                (0xFF shl 24) or (g shl 16) or (g shl 8) or g
+            }
+        }
+        val res = PageColorDetector.analyzePixels(pixels, w, h, stride = 1)
+        assertTrue(res.isAlreadyColored, "Grayscale page with vivid spot color accent should be preserved: $res")
+    }
 }

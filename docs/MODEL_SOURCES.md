@@ -1,6 +1,6 @@
 # Model Sources, Provisioning, and Licenses
 
-This document inventories all 30 machine-learning model files defined in [scripts/models.manifest](../scripts/models.manifest) (26 included in the default APK build + 4 optional Fumeto translation assets excluded by default).
+This document inventories all 46 machine-learning model files defined in [scripts/models.manifest](../scripts/models.manifest) (42 included in the default APK build + 4 optional Fumeto translation assets excluded by default).
 
 Model files are provisioned at build time by [scripts/fetch_models.py](../scripts/fetch_models.py) into `app/src/main/assets/models/` and verified by exact byte size and SHA-256. The source repository is not intended to commit binary model weights. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) for full third-party asset and SDK notices.
 
@@ -18,7 +18,7 @@ python3 scripts/fetch_models.py
 - **Default APK build (without Fumeto):** `.\gradlew.bat :app:assemblePreview` excludes `assets/models/fumeto/` automatically; users can download Fumeto on demand inside the app via `FumetoModelDownloader` (with SHA-256 verification).
 - **Bundle Fumeto inside the APK:** pass `-PincludeFumeto=true` to Gradle.
 - **Clean provisioned models:** `python3 scripts/fetch_models.py --clean` removes only files listed in `scripts/models.manifest`.
-- All 26 default model entries (including the 4 LiteRT NPU/GPU `.tflite` assets hosted in the [`litert-npu-models-v1`](https://github.com/direc477-boop/HyoukanAT/releases/tag/litert-npu-models-v1) release) are fetched or converted automatically by `scripts/fetch_models.py` with full SHA-256 verification.
+- All 42 default model entries (including the LiteRT NPU/GPU `.tflite` assets, FFDNet denoising models, and 6 super-resolution upscalers with generic W8A8 LiteRT NPU acceleration) are fetched or converted automatically by `scripts/fetch_models.py` with full SHA-256 verification.
 
 ---
 
@@ -32,12 +32,14 @@ python3 scripts/fetch_models.py
 | **OCR — Line Detection** | `manga_det_960_fp16.tflite` (LiteRT NPU → GPU → CPU) | `paddle-v6-small/det/inference.onnx` (ONNX CPU) | NPU disk cache enabled. |
 | **OCR — Recognition** | `PP-OCRv6` LiteRT (5 width buckets), `MangaOCR` (JP priority), `MIT 48px CTC`, `ML Kit` | `paddle-v6-small/inference.onnx` (ONNX) | `MangaOCR` is prioritized for Japanese blocks. |
 | **Inpainting** | `manga_lama_fused_fp16.tflite` / `aot_512_regen_gap_fp16.tflite` (LiteRT GPU) | Classical median diffusion / OpenCV Telea | Flat-bubble bypass avoids neural cost on solid-color bubbles. |
-| **Colorization** | `manga_colorize_litert_npu_w8a8.tflite` (LiteRT NPU 512×768) | `manga_colorize_litert_w8a8.tflite` (GPU/CPU) → `manga_colorize_int8.onnx` (ONNX) | NPU disk cache enabled (~1.23 s/page on Snapdragon 7s Gen 2). |
+| **Colorization** | `manga_colorize_litert_npu_w8a8.tflite` (LiteRT NPU 512×768) | `manga_colorize_litert_w8a8.tflite` (GPU/CPU) → `manga_colorize_int8.onnx` (ONNX) | NPU disk cache enabled (~1.26 s/page on Snapdragon 7s Gen 2). |
+| **Pre-Colorization Denoising (FFDNet)** | `ffdnet_512_w8a8.tflite` (LiteRT NPU 512×512 W8A8 UINT8) | `ffdnet_fp16.onnx` (ONNX CPU, ~5.0 s/page) → `ffdnet_512_fp16.tflite` | Optional screentone denoising (`sigma=25`) prior to colorization. |
+| **Super-Resolution Upscaling (2× / 4×)** | Generic `*_w8a8.tflite` (LiteRT NPU 128×128 tiles, UINT8 I/O) | Bundled `*.onnx` FP32 (ONNX CPU XNNPACK) | All 6 upscalers (`QuickSRNetLarge 4×`, `AnimeJaNai 2×`, `Ani4K 2×`, `SPAN 2×`, `RealESRGAN 2×/4×`) support universal Qualcomm/MediaTek JIT NPU (~1.78 s/page on `QuickSRNetLarge W8A8`). |
 | **Offline Translation (Optional)** | `fumeto/encoder.int8.onnx` + `decoder.int8.onnx` (ONNX) | Google Translate / ML Kit Translate | Downloaded on demand via `FumetoModelDownloader` unless `-PincludeFumeto=true`. |
 
 ---
 
-## Complete Model Inventory (30 Manifest Entries)
+## Complete Model Inventory (46 Manifest Entries)
 
 ### 1. Detection & Segmentation (5 files)
 
@@ -77,15 +79,36 @@ python3 scripts/fetch_models.py
 | `ocr/paddle-v6-small/litert/manga_rec_1600_fp16.tflite` | 10,620,216 | `8200c7f97f0d63b321a29c737337b8a564540689e13f37bf041c983a7bc07e2d` | [TachiyomiATVibe paddle-ocr-litert-v1](https://github.com/KimreneOuk/TachiyomiATVibe/releases/download/paddle-ocr-litert-v1/manga_rec_1600_fp16.tflite) | Apache-2.0 declared upstream. |
 | `ocr/paddle-v6-small/litert/PP-OCRv6_small_rec.txt` | 74,947 | `b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d` | [TachiyomiATVibe paddle-ocr-litert-v1](https://github.com/KimreneOuk/TachiyomiATVibe/releases/download/paddle-ocr-litert-v1/PP-OCRv6_small_rec.txt) | Apache-2.0 (PaddleOCR). |
 
-### 4. Colorization (3 files)
+### 4. Colorization & FFDNet Denoising (6 files)
 
 | Local path (`app/src/main/assets/models/...`) | Size (bytes) | SHA-256 | Upstream source | License / Status |
 | --- | ---: | --- | --- | --- |
 | `coloring/manga_colorize_int8.onnx` | 31,608,669 | `1b85c65679b0a1f151669808920d667668fb53965e0e77508b0edd04c5b3d2f6` | [Faridzar/manga-colorization-v2-onnx](https://huggingface.co/Faridzar/manga-colorization-v2-onnx/resolve/main/manga-colorize-fp16.onnx) (via `convert_colorizer_int8.py`) | **Unverified checkpoint license.** |
 | `coloring/manga_colorize_litert_w8a8.tflite` | 31,891,552 | `421ed4c88e865df4fa713fb31ad425b238a827f490fc25dc9a64905c24b43dc1` | [litert-npu-models-v1 release](https://github.com/direc477-boop/HyoukanAT/releases/download/litert-npu-models-v1/manga_colorize_litert_w8a8.tflite) (LiteRT W8A8) | **Unverified checkpoint license.** |
 | `coloring/manga_colorize_litert_npu_w8a8.tflite` | 32,804,944 | `449d05686c82cfed54fc7254f31b93dac26031eb9a6a197c78178da16c47f7b8` | [litert-npu-models-v1 release](https://github.com/direc477-boop/HyoukanAT/releases/download/litert-npu-models-v1/manga_colorize_litert_npu_w8a8.tflite) (LiteRT NPU W8A8 512×768) | **Unverified checkpoint license.** |
+| `coloring/ffdnet_fp16.onnx` | 1,713,953 | `75461cf9e2222746c2b1e7a68fed45b6bb13a837b878b2610c790f99547a6a89` | [cszn/KAIR ffdnet_color.pth](https://github.com/cszn/KAIR/releases/download/v1.0/ffdnet_color.pth) (via `convert_ffdnet.py`) | Apache-2.0 (`cszn/KAIR`). |
+| `coloring/ffdnet_512_fp16.tflite` | 1,843,732 | `35241ec31741748b4557beadcfda4f3132dd2d1a459873a3972c405ddeb98060` | [cszn/KAIR ffdnet_color.pth](https://github.com/cszn/KAIR/releases/download/v1.0/ffdnet_color.pth) (via `convert_ffdnet.py`) | Apache-2.0 (`cszn/KAIR`). |
+| `coloring/ffdnet_512_w8a8.tflite` | 953,800 | `72691dfb1e72c3d21f295a024d3dafe05a7631d858a918da4bc9f211e2b8e9d2` | [cszn/KAIR ffdnet_color.pth](https://github.com/cszn/KAIR/releases/download/v1.0/ffdnet_color.pth) (via `convert_ffdnet.py`) | Apache-2.0 (`cszn/KAIR`). |
 
-### 5. Optional / On-Demand Translation — Fumeto (4 files, excluded from default APK)
+### 5. Super-Resolution Upscaling (13 files)
+
+| Local path (`app/src/main/assets/models/...`) | Size (bytes) | SHA-256 | Upstream source | License / Status |
+| --- | ---: | --- | --- | --- |
+| `upscaling/2x_animejanai_hd_v3_compact.onnx` | 2,415,317 | `1ce55c7f80c8f73e1e9cfe4c051e03fe806c76102b506bf1e0cf2df72aa9a4af` | [the-database/mpv-upscale-2x_animejanai](https://github.com/the-database/mpv-upscale-2x_animejanai/releases/download/3.0.0/2x_AnimeJaNai_HD_V3_ModelsOnly.zip) (via `convert_upscaler_onnx.py`) | Check upstream release terms. |
+| `upscaling/2x_animejanai_hd_v3_compact_w8a8.tflite` | 659,544 | `a352788f84acc69bf33cadeb978641e9b5b1297d77159b571c42e749c947c9b3` | Same upstream (via `convert_upscalers_w8a8.py`) | Generic LiteRT W8A8 (UINT8 I/O). |
+| `upscaling/2x_modern_spanimation_v1.onnx` | 2,927,079 | `54b2ddb5497ab94358be7c7ae6bd4106b914a5f6b8938e576ac0a17845fac3ba` | [TNTwise/Models 2x_ModernSpanimationV1](https://github.com/TNTwise/Models/releases/download/2x_ModernSpanimationV1/ONNX.zip) (via `convert_upscaler_onnx.py`) | Check upstream release terms. |
+| `upscaling/2x_modern_spanimation_v1_w8a8.tflite` | 783,088 | `b8bbfe4d4bd0c65cab4179d8c8d8d8410cb3473f7e697a55740ad1d7b53dc88b` | Same upstream (via `convert_upscalers_w8a8.py`) | Generic LiteRT W8A8 (UINT8 I/O). |
+| `upscaling/2x_ani4k_v2_compact.onnx` | 2,413,474 | `747163e8572650380b0b2f16f89e8c3ce2c29cd19525e9af8782d4bf1fe653c2` | [Sirosky/Upscale-Hub Ani4K-v2](https://github.com/Sirosky/Upscale-Hub/releases/download/Ani4K-v2/2x_Ani4Kv2_G6i2_Compact_107500_fp32.onnx) | Check upstream release terms. |
+| `upscaling/2x_ani4k_v2_compact_w8a8.tflite` | 659,136 | `d30da3ab3a608fdb162f27aef89c1a63f27972c66be37acd3ccb65b7ffb90b71` | Same upstream (via `convert_upscalers_w8a8.py`) | Generic LiteRT W8A8 (UINT8 I/O). |
+| `upscaling/2x_realesrgan_animevideo_xsx2.onnx` | 2,414,444 | `3b41f82fb8b5c4ae241d728f4c3960cfe7159eabaa9b43a33cd3cfd598432678` | [xinntao/Real-ESRGAN v0.2.3.0](https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.3.0/RealESRGANv2-animevideo-xsx2.pth) (via `convert_upscaler_onnx.py`) | BSD-3-Clause (`xinntao/Real-ESRGAN`). |
+| `upscaling/2x_realesrgan_animevideo_xsx2_w8a8.tflite` | 659,136 | `4c3db03ae55d0e139cf01c3e37e458ffba5ad02146b2e279d01383660b35b957` | Same upstream (via `convert_upscalers_w8a8.py`) | BSD-3-Clause; generic LiteRT W8A8. |
+| `upscaling/4x_realesr_animevideov3.onnx` | 2,497,534 | `d0cf3efbe4d2c1a40cf50df779967b02386846256e2b7c93894cee46c5d8e44f` | [xinntao/Real-ESRGAN v0.2.5.0](https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-animevideov3.pth) (via `convert_upscaler_onnx.py`) | BSD-3-Clause (`xinntao/Real-ESRGAN`). |
+| `upscaling/4x_realesr_animevideov3_w8a8.tflite` | 681,024 | `708b0742709b1373947f7b64f017e99e9f69f15c750ee189cfaf86cc396b2516` | Same upstream (via `convert_upscalers_w8a8.py`) | BSD-3-Clause; generic LiteRT W8A8. |
+| `upscaling/4x_quicksrnetlarge.onnx` | 1,811,884 | `a59464f0ae97a49257039254cc0ace7d598329334d6888791387f456274958e7` | [Qualcomm AI Hub QuickSRNetLarge v0.70.0](https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/quicksrnetlarge/releases/v0.70.0/quicksrnetlarge-onnx-float.zip) (via `extract_quicksrnet.py`) | BSD-3-Clause (Qualcomm AI Hub). |
+| `upscaling/4x_quicksrnetlarge_fp32.tflite` | 1,752,692 | `8f13d1a13ef6f26c8f76d62f59fad181a443611f05f5f9e966244af50ba5453a` | [Qualcomm AI Hub QuickSRNetLarge v0.70.0](https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/quicksrnetlarge/releases/v0.70.0/quicksrnetlarge-tflite-float.zip) (via `extract_quicksrnet.py`) | BSD-3-Clause (Qualcomm AI Hub). |
+| `upscaling/4x_quicksrnetlarge_w8a8.tflite` | 474,584 | `df7b6c267e1161e9fe916b660a10fdc30422798b05b93b579e4ba30c430e1285` | [Qualcomm AI Hub QuickSRNetLarge v0.70.0](https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/quicksrnetlarge/releases/v0.70.0/quicksrnetlarge-tflite-w8a8.zip) (via `extract_quicksrnet.py`) | BSD-3-Clause; generic LiteRT W8A8. |
+
+### 6. Optional / On-Demand Translation — Fumeto (4 files, excluded from default APK)
 
 | Local path (`app/src/main/assets/models/...`) | Size (bytes) | SHA-256 | Upstream source | License / Status |
 | --- | ---: | --- | --- | --- |
@@ -104,6 +127,8 @@ Local conversion scripts live under `scripts/converters/` with pinned dependenci
 - `convert_bubble_segmenter.py` — 640×640 ONNX export + dynamic INT8 quantization for `manga109_bubble_int8.onnx`.
 - `convert_colorizer_int8.py` — INT8 quantization of `manga-colorize-fp16.onnx` using calibration pages in `scripts/converters/assets/colorizer_calib/`.
 - `convert_ocr48px_int8.py` — strips redundant initializer `Identity` wrappers from `mit48pxctc_ocr.onnx` and applies dynamic `QUInt8` quantization for `mit48pxctc_ocr_int8.onnx`.
+- `convert_ffdnet.py` — exports `ffdnet_color.pth` (`sigma=25`) to `ffdnet_fp16.onnx`, `ffdnet_512_fp16.tflite`, and `ffdnet_512_w8a8.tflite`.
+- `convert_upscaler_onnx.py` / `convert_upscalers_w8a8.py` / `extract_quicksrnet.py` — exports all 6 upscalers to ONNX FP32 and generic LiteRT W8A8 (`UINT8` I/O) for universal Qualcomm/MediaTek NPU execution.
 - `extract_unigram_vocab.py` / `extract_spm_pieces.py` — extracts Fumeto encoder/decoder vocabulary files from Hugging Face tokenizer artifacts.
 
 ---

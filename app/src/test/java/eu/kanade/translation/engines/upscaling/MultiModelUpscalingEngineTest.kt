@@ -86,4 +86,51 @@ class MultiModelUpscalingEngineTest {
         ((argb[0] shr 8) and 0xFF) shouldBe 127
         (argb[0] and 0xFF) shouldBe 0
     }
+
+    @Test
+    fun `packTileInputNhwcBytes and extractCroppedArgbNhwcBytes preserve RGB bytes for W8A8`() {
+        val engine = fakeEngine(UpscalingModel.QUICKSRNET_LARGE_4X)
+        UpscalingModel.QUICKSRNET_LARGE_4X.tfliteAssetPath shouldBe "models/upscaling/4x_quicksrnetlarge_w8a8.tflite"
+        val pixels = intArrayOf(0xFF_FE_80_01.toInt(), 0xFF_00_FF_40.toInt(), 0xFF_20_40_80.toInt(), 0xFF_FF_FF_FF.toInt())
+        val nhwcBytes = ByteArray(MultiModelUpscalingEngine.TILE_SIDE * MultiModelUpscalingEngine.TILE_SIDE * 3)
+        engine.packTileInputNhwcBytes(pixels, 2, 2, nhwcBytes)
+
+        (nhwcBytes[0].toInt() and 0xFF) shouldBe 0xFE
+        (nhwcBytes[1].toInt() and 0xFF) shouldBe 0x80
+        (nhwcBytes[2].toInt() and 0xFF) shouldBe 0x01
+
+        val outSide = MultiModelUpscalingEngine.TILE_SIDE * 4
+        val fakeOutBytes = ByteArray(outSide * outSide * 3)
+        fakeOutBytes[0] = 0xFE.toByte()
+        fakeOutBytes[1] = 0x80.toByte()
+        fakeOutBytes[2] = 0x01.toByte()
+
+        val argb = IntArray(4)
+        engine.extractCroppedArgbNhwcBytes(fakeOutBytes, outSide, 0, 0, 2, 2, argb)
+        ((argb[0] shr 16) and 0xFF) shouldBe 0xFE
+        ((argb[0] shr 8) and 0xFF) shouldBe 0x80
+        (argb[0] and 0xFF) shouldBe 0x01
+    }
+
+    @Test
+    fun `extractCroppedArgbNhwcBytes snaps neutral near-white margins without altering pastels`() {
+        val engine = fakeEngine(UpscalingModel.QUICKSRNET_LARGE_4X)
+        val outSide = MultiModelUpscalingEngine.TILE_SIDE * 4
+        val fakeOutBytes = ByteArray(outSide * outSide * 3)
+        // Pixel 0: neutral near-white cream tint (251, 251, 250) -> snaps to (255, 255, 255)
+        fakeOutBytes[0] = 251.toByte()
+        fakeOutBytes[1] = 251.toByte()
+        fakeOutBytes[2] = 250.toByte()
+        // Pixel 1: pastel pink (254, 240, 245) -> untouched
+        fakeOutBytes[3] = 254.toByte()
+        fakeOutBytes[4] = 240.toByte()
+        fakeOutBytes[5] = 245.toByte()
+
+        val argb = IntArray(4)
+        engine.extractCroppedArgbNhwcBytes(fakeOutBytes, outSide, 0, 0, 2, 2, argb)
+        argb[0] shouldBe 0xFFFFFFFF.toInt()
+        ((argb[1] shr 16) and 0xFF) shouldBe 254
+        ((argb[1] shr 8) and 0xFF) shouldBe 240
+        (argb[1] and 0xFF) shouldBe 245
+    }
 }

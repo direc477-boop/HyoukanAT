@@ -24,6 +24,12 @@ internal object PageColorDetector {
     private const val MIN_COLORFUL_RATIO = 0.12f
     private const val MIN_OCCUPIED_HUE_BINS = 3
     private const val MIN_CIRCULAR_HUE_STD_DEG = 20f
+    private const val ACCENT_MIN_CHROMA_255 = 72
+    private const val ACCENT_MIN_SATURATION = 0.55f
+    private const val ACCENT_MIN_VALUE = 0.30f
+    private const val ACCENT_MIN_RATIO = 0.008f
+    private const val ACCENT_MIN_NEUTRAL_RATIO = 0.55f
+    private const val NEUTRAL_MAX_CHROMA_255 = 16
 
     @Keep
     data class Result(
@@ -41,6 +47,8 @@ internal object PageColorDetector {
         val row = IntArray(w)
         var totalSamples = 0
         var colorfulCount = 0
+        var vividAccentCount = 0
+        var neutralCount = 0
         val hueHist = IntArray(HUE_BINS)
         var sumSin = 0.0
         var sumCos = 0.0
@@ -51,6 +59,8 @@ internal object PageColorDetector {
             var rowSamples = 0
             var rowAllGutter = true
             var rowColorful = 0
+            var rowVivid = 0
+            var rowNeutral = 0
             var x = 0
             while (x < w) {
                 val argb = row[x]
@@ -64,11 +74,17 @@ internal object PageColorDetector {
                 if (!(chroma <= 4 && (maxC >= 250 || maxC <= 5))) {
                     rowAllGutter = false
                 }
+                if (chroma <= NEUTRAL_MAX_CHROMA_255) {
+                    rowNeutral++
+                }
                 if (chroma >= MIN_CHROMA_255 && maxC > 0) {
                     val v = maxC / 255f
                     val s = chroma.toFloat() / maxC.toFloat()
                     if (s >= MIN_SATURATION && v >= MIN_VALUE) {
                         rowColorful++
+                        if (chroma >= ACCENT_MIN_CHROMA_255 && s >= ACCENT_MIN_SATURATION && v >= ACCENT_MIN_VALUE) {
+                            rowVivid++
+                        }
                         val hueDeg = computeHueDegrees(r, g, b, maxC, chroma)
                         val bin = ((hueDeg / 30f).toInt()).coerceIn(0, HUE_BINS - 1)
                         hueHist[bin]++
@@ -82,6 +98,8 @@ internal object PageColorDetector {
             if (!(rowSamples >= 8 && rowAllGutter)) {
                 totalSamples += rowSamples
                 colorfulCount += rowColorful
+                vividAccentCount += rowVivid
+                neutralCount += rowNeutral
             }
             y += step
         }
@@ -90,6 +108,8 @@ internal object PageColorDetector {
             return Result(false, 0f, 0, 0f)
         }
         val colorfulRatio = colorfulCount.toFloat() / totalSamples.toFloat()
+        val vividRatio = vividAccentCount.toFloat() / totalSamples.toFloat()
+        val neutralRatio = neutralCount.toFloat() / totalSamples.toFloat()
         val binThreshold = max(1, (colorfulCount * 0.02f).toInt())
         var occupiedBins = 0
         for (count in hueHist) {
@@ -99,9 +119,10 @@ internal object PageColorDetector {
         val stdRad = if (rLen >= 0.999999) 0.0 else sqrt(max(0.0, -2.0 * ln(max(rLen, 1e-12))))
         val circularStdDeg = Math.toDegrees(stdRad).toFloat()
 
-        val isColored = colorfulRatio >= MIN_COLORFUL_RATIO &&
+        val hasSpotColorAccent = vividRatio >= ACCENT_MIN_RATIO && neutralRatio >= ACCENT_MIN_NEUTRAL_RATIO
+        val isColored = (colorfulRatio >= MIN_COLORFUL_RATIO &&
             occupiedBins >= MIN_OCCUPIED_HUE_BINS &&
-            circularStdDeg >= MIN_CIRCULAR_HUE_STD_DEG
+            circularStdDeg >= MIN_CIRCULAR_HUE_STD_DEG) || hasSpotColorAccent
 
         return Result(
             isAlreadyColored = isColored,
@@ -117,6 +138,8 @@ internal object PageColorDetector {
         val step = max(1, stride)
         var totalSamples = 0
         var colorfulCount = 0
+        var vividAccentCount = 0
+        var neutralCount = 0
         val hueHist = IntArray(HUE_BINS)
         var sumSin = 0.0
         var sumCos = 0.0
@@ -134,11 +157,17 @@ internal object PageColorDetector {
                 val minC = min(r, min(g, b))
                 val chroma = maxC - minC
                 totalSamples++
+                if (chroma <= NEUTRAL_MAX_CHROMA_255) {
+                    neutralCount++
+                }
                 if (chroma >= MIN_CHROMA_255 && maxC > 0) {
                     val v = maxC / 255f
                     val s = chroma.toFloat() / maxC.toFloat()
                     if (s >= MIN_SATURATION && v >= MIN_VALUE) {
                         colorfulCount++
+                        if (chroma >= ACCENT_MIN_CHROMA_255 && s >= ACCENT_MIN_SATURATION && v >= ACCENT_MIN_VALUE) {
+                            vividAccentCount++
+                        }
                         val hueDeg = computeHueDegrees(r, g, b, maxC, chroma)
                         val bin = ((hueDeg / 30f).toInt()).coerceIn(0, HUE_BINS - 1)
                         hueHist[bin]++
@@ -156,6 +185,8 @@ internal object PageColorDetector {
             return Result(false, 0f, 0, 0f)
         }
         val colorfulRatio = colorfulCount.toFloat() / totalSamples.toFloat()
+        val vividRatio = vividAccentCount.toFloat() / totalSamples.toFloat()
+        val neutralRatio = neutralCount.toFloat() / totalSamples.toFloat()
         val binThreshold = max(1, (colorfulCount * 0.02f).toInt())
         var occupiedBins = 0
         for (count in hueHist) {
@@ -165,9 +196,10 @@ internal object PageColorDetector {
         val stdRad = if (rLen >= 0.999999) 0.0 else sqrt(max(0.0, -2.0 * ln(max(rLen, 1e-12))))
         val circularStdDeg = Math.toDegrees(stdRad).toFloat()
 
-        val isColored = colorfulRatio >= MIN_COLORFUL_RATIO &&
+        val hasSpotColorAccent = vividRatio >= ACCENT_MIN_RATIO && neutralRatio >= ACCENT_MIN_NEUTRAL_RATIO
+        val isColored = (colorfulRatio >= MIN_COLORFUL_RATIO &&
             occupiedBins >= MIN_OCCUPIED_HUE_BINS &&
-            circularStdDeg >= MIN_CIRCULAR_HUE_STD_DEG
+            circularStdDeg >= MIN_CIRCULAR_HUE_STD_DEG) || hasSpotColorAccent
 
         return Result(
             isAlreadyColored = isColored,

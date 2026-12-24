@@ -23,8 +23,9 @@ import kotlin.math.sqrt
  * Runs FFDNet (sigma=25 baked) at native resolution before area-resampling.
  *
  * Runtime priority:
- * 1. Generic static-tile LiteRT FP16 (`ffdnet_512_fp16.tflite`: NPU -> GPU -> CPU XNNPACK).
- * 2. Dynamic-shape ONNX FP16 (`ffdnet_fp16.onnx`: CPU XNNPACK fallback).
+ * 1. Generic static-tile LiteRT W8A8 (`ffdnet_512_w8a8.tflite`: Qualcomm/MediaTek NPU UINT8 I/O -> GPU -> CPU XNNPACK).
+ * 2. Dynamic-shape ONNX FP16 (`ffdnet_fp16.onnx`: CPU XNNPACK, ~5.0 s/page — preferred over slow FP16 LiteRT).
+ * 3. Generic static-tile LiteRT FP16 (`ffdnet_512_fp16.tflite`: low-RAM fallback).
  */
 internal class FfdnetDenoiserEngine(
     private val deps: Dependencies,
@@ -186,7 +187,16 @@ internal class FfdnetDenoiserEngine(
                 val appContext = context.applicationContext
                 val store = OnnxModelStore(appContext)
                 return Dependencies(
-                    resolveModel = { store.ensureFfdnetLiteRt() ?: store.ensureFfdnetDenoising() },
+                    resolveModel = {
+                        // Prefer W8A8 LiteRT on NPU-capable devices; otherwise prioritize
+                        // ONNX CPU (~5.0s) over FP16 LiteRT (~37.7s) when ONNX is available.
+                        val w8a8 = if (DeviceCapability.supportsLiteRtNpu) store.ensureFfdnetLiteRtW8a8() else null
+                        w8a8
+                            ?: runCatching { store.ensureFfdnetDenoising() }.getOrNull()
+                            ?: store.ensureFfdnetLiteRtW8a8()
+                            ?: store.ensureFfdnetLiteRt()
+                            ?: store.ensureFfdnetDenoising()
+                    },
                     openSession = { file ->
                         if (file.extension.equals("tflite", ignoreCase = true)) {
                             runCatching {
@@ -204,15 +214,19 @@ internal class FfdnetDenoiserEngine(
                     },
                 )
             }
+
+            internal fun openOnnxSession(modelFile: File): Session = OrtFfdnetSession.open(modelFile)
         }
     }
 
     internal class LiteRtFfdnetSession private constructor(
         private val env: Environment,
         private val runner: LiteRtVisionRunner,
+        private val isUint8: Boolean,
     ) : Dependencies.Session {
 
-        private val tileInputNhwc = FloatArray(TILE_SIDE * TILE_SIDE * 3)
+        private val tileInputNhwc = if (isUint8) null else FloatArray(TILE_SIDE * TILE_SIDE * 3)
+        private val tileInputNhwcBytes = if (isUint8) ByteArray(TILE_SIDE * TILE_SIDE * 3) else null
 
         override fun run(input: FloatArray, evenHeight: Int, evenWidth: Int): FloatArray {
             val planeSize = evenHeight * evenWidth
@@ -227,29 +241,57 @@ internal class FfdnetDenoiserEngine(
                 for (xs in xSlices) {
                     val tileH = ys.inEnd - ys.inStart
                     val tileW = xs.inEnd - xs.inStart
-                    packNchwSubregionToNhwcTile(
-                        inputNchw = input,
-                        srcWidth = evenWidth,
-                        gOffset = gOffset,
-                        bOffset = bOffset,
-                        startX = xs.inStart,
-                        startY = ys.inStart,
-                        tileW = tileW,
-                        tileH = tileH,
-                        destNhwc = tileInputNhwc,
-                    )
-                    val tileOut = runner.runWithCpuRetry {
-                        runner.writeInputFloats(0, tileInputNhwc)
-                        runner.runInference()
-                        runner.readOutputFloats(0)
-                    }
                     val cropW = xs.cropEnd - xs.cropStart
                     val cropH = ys.cropEnd - ys.cropStart
-                    for (y in 0 until cropH) {
-                        val srcRow = (ys.cropStart + y) * TILE_SIDE + xs.cropStart
-                        val dstRow = (ys.dstStart + y) * evenWidth + xs.dstStart
-                        for (x in 0 until cropW) {
-                            outputPlane[dstRow + x] = tileOut[(srcRow + x) * 3]
+                    if (isUint8) {
+                        val bytesIn = requireNotNull(tileInputNhwcBytes)
+                        packNchwSubregionToNhwcTileBytes(
+                            inputNchw = input,
+                            srcWidth = evenWidth,
+                            gOffset = gOffset,
+                            bOffset = bOffset,
+                            startX = xs.inStart,
+                            startY = ys.inStart,
+                            tileW = tileW,
+                            tileH = tileH,
+                            destNhwc = bytesIn,
+                        )
+                        val tileOutBytes = runner.runWithCpuRetry {
+                            runner.writeInputBytes(0, bytesIn)
+                            runner.runInference()
+                            runner.readOutputBytes(0)
+                        }
+                        for (y in 0 until cropH) {
+                            val srcRow = (ys.cropStart + y) * TILE_SIDE + xs.cropStart
+                            val dstRow = (ys.dstStart + y) * evenWidth + xs.dstStart
+                            for (x in 0 until cropW) {
+                                outputPlane[dstRow + x] = (tileOutBytes[(srcRow + x) * 3].toInt() and 0xFF) / 255f
+                            }
+                        }
+                    } else {
+                        val floatsIn = requireNotNull(tileInputNhwc)
+                        packNchwSubregionToNhwcTile(
+                            inputNchw = input,
+                            srcWidth = evenWidth,
+                            gOffset = gOffset,
+                            bOffset = bOffset,
+                            startX = xs.inStart,
+                            startY = ys.inStart,
+                            tileW = tileW,
+                            tileH = tileH,
+                            destNhwc = floatsIn,
+                        )
+                        val tileOut = runner.runWithCpuRetry {
+                            runner.writeInputFloats(0, floatsIn)
+                            runner.runInference()
+                            runner.readOutputFloats(0)
+                        }
+                        for (y in 0 until cropH) {
+                            val srcRow = (ys.cropStart + y) * TILE_SIDE + xs.cropStart
+                            val dstRow = (ys.dstStart + y) * evenWidth + xs.dstStart
+                            for (x in 0 until cropW) {
+                                outputPlane[dstRow + x] = tileOut[(srcRow + x) * 3]
+                            }
                         }
                     }
                 }
@@ -336,8 +378,35 @@ internal class FfdnetDenoiserEngine(
                 }
             }
 
+            internal fun packNchwSubregionToNhwcTileBytes(
+                inputNchw: FloatArray,
+                srcWidth: Int,
+                gOffset: Int,
+                bOffset: Int,
+                startX: Int,
+                startY: Int,
+                tileW: Int,
+                tileH: Int,
+                destNhwc: ByteArray,
+            ) {
+                for (y in 0 until TILE_SIDE) {
+                    val sy = startY + min(y, tileH - 1)
+                    val srcRow = sy * srcWidth
+                    val dstRow = y * TILE_SIDE
+                    for (x in 0 until TILE_SIDE) {
+                        val sx = startX + min(x, tileW - 1)
+                        val srcIdx = srcRow + sx
+                        val dstIdx = (dstRow + x) * 3
+                        destNhwc[dstIdx] = (inputNchw[srcIdx].coerceIn(0f, 1f) * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+                        destNhwc[dstIdx + 1] = (inputNchw[gOffset + srcIdx].coerceIn(0f, 1f) * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+                        destNhwc[dstIdx + 2] = (inputNchw[bOffset + srcIdx].coerceIn(0f, 1f) * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+                    }
+                }
+            }
+
             fun open(context: Context, modelFile: File): LiteRtFfdnetSession {
                 val nativeLibDir = context.applicationInfo.nativeLibraryDir
+                val isUint8 = modelFile.name.contains("w8a8", ignoreCase = true)
                 val env = Environment.create(
                     context.applicationContext,
                     mapOf(
@@ -350,16 +419,16 @@ internal class FfdnetDenoiserEngine(
                         modelFile = modelFile,
                         inputCount = 1,
                         outputCount = 1,
-                        preferGpu = true,
+                        preferGpu = !isUint8,
                         numThreads = MANGA_COLORIZATION_ONNX_THREADS,
                         onGpuFallback = {},
                         env = env,
                         preferNpu = DeviceCapability.supportsLiteRtNpu,
                     )
                     logcat(LogPriority.INFO) {
-                        "FFDNet LiteRT ready: backend=${runner.executionProviderLabel}"
+                        "FFDNet LiteRT ready: backend=${runner.executionProviderLabel} uint8=$isUint8"
                     }
-                    LiteRtFfdnetSession(env, runner)
+                    LiteRtFfdnetSession(env, runner, isUint8)
                 } catch (failure: Throwable) {
                     runCatching { env.close() }
                     throw failure

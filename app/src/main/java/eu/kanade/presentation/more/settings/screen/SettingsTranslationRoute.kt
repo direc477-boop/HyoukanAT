@@ -25,6 +25,10 @@ import eu.kanade.translation.engines.upscaling.UpscalingModelCatalog
 import eu.kanade.translation.engines.vision.ocr.OcrModelCatalog
 import eu.kanade.translation.model.TextRecognizerLanguage
 import eu.kanade.translation.model.TextTranslatorLanguage
+import androidx.compose.ui.platform.LocalContext
+import eu.kanade.translation.engines.runtime.HardwareAutoProfiler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.coroutines.launch
@@ -50,7 +54,43 @@ data object SettingsTranslationRoute : NavKey, SearchableRoute {
     @Composable
     override fun getPreferences(): List<Preference> {
         val translationPreferences = remember { globalAppGraph.translationPreferences }
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        var profileStatus by remember { mutableStateOf<String?>(null) }
+        var profiling by remember { mutableStateOf(false) }
+        var fastPresetApplied by remember { mutableStateOf(false) }
         return listOf(
+            Preference.PreferenceItem.TextPreference(
+                title = "Recomendado para este dispositivo",
+                subtitle = when {
+                    profiling -> "Detectando NPU y memoria del dispositivo..."
+                    profileStatus != null -> profileStatus
+                    else -> "Detecta NPU W8A8 y aplica la configuración óptima de OCR, inpainting, colorización y upscaling"
+                },
+                enabled = !profiling,
+                onClick = {
+                    profiling = true
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            HardwareAutoProfiler.profileAndApply(context, translationPreferences)
+                        }
+                        profileStatus = result.summary
+                        profiling = false
+                    }
+                },
+            ),
+            Preference.PreferenceItem.TextPreference(
+                title = "Preset rápido: Upscale NPU + Colorización NPU (~3 s/pág)",
+                subtitle = if (fastPresetApplied) {
+                    "Activado: QuickSRNetLarge 4× W8A8 + Colorización NPU W8A8"
+                } else {
+                    "Activa QuickSRNetLarge 4× W8A8 (1.8 s) y Colorización NPU (1.3 s) en un toque"
+                },
+                onClick = {
+                    HardwareAutoProfiler.applyFastNpuRestoreAndColorizePreset(translationPreferences)
+                    fastPresetApplied = true
+                },
+            ),
             Preference.PreferenceItem.SwitchPreference(
                 preference = translationPreferences.translationConfirmPretranslate(),
                 title = stringResource(ATMR.strings.pref_confirm_pretranslate),
@@ -281,6 +321,11 @@ data object SettingsTranslationRoute : NavKey, SearchableRoute {
                         TranslationReadingOrder.LTR_COMIC to "Left-to-Right (Comic)",
                     ).toImmutableMap(),
                 ),
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = translationPreferences.translationIncludeSfx(),
+                    title = "Incluir onomatopeyas (SFX)",
+                    subtitle = "Desactiva para modo solo diálogos y proteger rostros e ilustraciones",
+                ),
             ),
         )
     }
@@ -358,6 +403,14 @@ data object SettingsTranslationRoute : NavKey, SearchableRoute {
                 add(
                     Preference.PreferenceItem.InfoPreference(
                         title = stringResource(ATMR.strings.reader_translation_engine_fumeto_summary),
+                    ),
+                )
+            }
+            val fromLang by translationPreferences.translateFromLanguage().collectAsState()
+            if (selectedEngine == StandardEngine.MLKIT && fromLang.equals("CHINESE", ignoreCase = true)) {
+                add(
+                    Preference.PreferenceItem.InfoPreference(
+                        title = "ML Kit puede generar bucles o traducciones incompletas en Chino Tradicional → Español. Recomendado: Google Translate o motor IA.",
                     ),
                 )
             }

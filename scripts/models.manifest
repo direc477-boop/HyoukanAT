@@ -336,6 +336,78 @@
         "source_size_bytes": 3411551,
         "source_sha256": "286f04f7e3a20254c067ba95efb5d3339f4fc8a09a365a93cd469184d4cdb279"
       }
+    },
+    {
+      "path": "coloring/ffdnet_512_w8a8.tflite",
+      "size_bytes": 953800,
+      "sha256": "72691dfb1e72c3d21f295a024d3dafe05a7631d858a918da4bc9f211e2b8e9d2",
+      "source_url": "https://github.com/cszn/KAIR/releases/download/v1.0/ffdnet_color.pth",
+      "convert": {
+        "script": "scripts/converters/convert_ffdnet.py",
+        "source_filename": "ffdnet_color.pth",
+        "source_size_bytes": 3411551,
+        "source_sha256": "286f04f7e3a20254c067ba95efb5d3339f4fc8a09a365a93cd469184d4cdb279"
+      }
+    },
+    {
+      "path": "upscaling/2x_ani4k_v2_compact_w8a8.tflite",
+      "size_bytes": 659136,
+      "sha256": "d30da3ab3a608fdb162f27aef89c1a63f27972c66be37acd3ccb65b7ffb90b71",
+      "source_url": "https://github.com/Sirosky/Upscale-Hub/releases/download/Ani4K-v2/2x_Ani4Kv2_G6i2_Compact_107500_fp32.onnx",
+      "convert": {
+        "script": "scripts/converters/convert_upscalers_w8a8.py",
+        "source_filename": "2x_Ani4Kv2_G6i2_Compact_107500_fp32.onnx",
+        "source_size_bytes": 2413474,
+        "source_sha256": "747163e8572650380b0b2f16f89e8c3ce2c29cd19525e9af8782d4bf1fe653c2"
+      }
+    },
+    {
+      "path": "upscaling/2x_animejanai_hd_v3_compact_w8a8.tflite",
+      "size_bytes": 659544,
+      "sha256": "a352788f84acc69bf33cadeb978641e9b5b1297d77159b571c42e749c947c9b3",
+      "source_url": "https://github.com/the-database/mpv-upscale-2x_animejanai/releases/download/3.0.0/2x_AnimeJaNai_HD_V3_ModelsOnly.zip",
+      "convert": {
+        "script": "scripts/converters/convert_upscalers_w8a8.py",
+        "source_filename": "2x_AnimeJaNai_HD_V3_ModelsOnly.zip",
+        "source_size_bytes": 24674026,
+        "source_sha256": "50eefb2b657a19934f33ca002ab8f701b5c960566bd54b23f658bdeb19d7788f"
+      }
+    },
+    {
+      "path": "upscaling/2x_modern_spanimation_v1_w8a8.tflite",
+      "size_bytes": 783088,
+      "sha256": "b8bbfe4d4bd0c65cab4179d8c8d8d8410cb3473f7e697a55740ad1d7b53dc88b",
+      "source_url": "https://github.com/TNTwise/Models/releases/download/2x_ModernSpanimationV1/ONNX.zip",
+      "convert": {
+        "script": "scripts/converters/convert_upscalers_w8a8.py",
+        "source_filename": "ONNX.zip",
+        "source_size_bytes": 4039210,
+        "source_sha256": "67667a5dba38a7b1059932a67c83d57b8912626fa4cc7fedfc015d3ea1d9ad46"
+      }
+    },
+    {
+      "path": "upscaling/2x_realesrgan_animevideo_xsx2_w8a8.tflite",
+      "size_bytes": 659136,
+      "sha256": "4c3db03ae55d0e139cf01c3e37e458ffba5ad02146b2e279d01383660b35b957",
+      "source_url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.3.0/RealESRGANv2-animevideo-xsx2.pth",
+      "convert": {
+        "script": "scripts/converters/convert_upscalers_w8a8.py",
+        "source_filename": "RealESRGANv2-animevideo-xsx2.pth",
+        "source_size_bytes": 2419014,
+        "source_sha256": "27985aa2198711ecd72f9bb274ec7b164e018fc9ce2933daaa7c7ab36a2bd3fe"
+      }
+    },
+    {
+      "path": "upscaling/4x_realesr_animevideov3_w8a8.tflite",
+      "size_bytes": 681024,
+      "sha256": "708b0742709b1373947f7b64f017e99e9f69f15c750ee189cfaf86cc396b2516",
+      "source_url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-animevideov3.pth",
+      "convert": {
+        "script": "scripts/converters/convert_upscalers_w8a8.py",
+        "source_filename": "realesr-animevideov3.pth",
+        "source_size_bytes": 2504012,
+        "source_sha256": "b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d"
+      }
     }
   ]
 }

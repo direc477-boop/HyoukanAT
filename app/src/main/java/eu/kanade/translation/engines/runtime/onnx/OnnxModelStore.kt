@@ -432,6 +432,13 @@ class OnnxModelStore(private val context: Context) {
         return copyIfNeeded(dir, "ffdnet_fp16.onnx", "models/coloring/ffdnet_fp16.onnx")
     }
 
+    fun ensureFfdnetLiteRtW8a8(): File? {
+        val dir = File(modelsDir, "coloring").also { if (!it.exists()) it.mkdirs() }
+        return runCatching {
+            copyIfNeeded(dir, "ffdnet_512_w8a8.tflite", "models/coloring/ffdnet_512_w8a8.tflite")
+        }.getOrNull()
+    }
+
     fun ensureFfdnetLiteRt(): File? {
         val dir = File(modelsDir, "coloring").also { if (!it.exists()) it.mkdirs() }
         return runCatching {

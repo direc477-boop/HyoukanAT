@@ -137,7 +137,7 @@ object DetectionFusion {
         }
 
         // 3. Cluster uncovered high-confidence PaddleOCR lines into free-text detections
-        val maxAllowedArea = imgWidth.toLong() * imgHeight.toLong() * 45L / 100L
+        val maxAllowedArea = imgWidth.toLong() * imgHeight.toLong() * 18L / 100L
         val uncoveredLines = validPaddleLines.filter { line ->
             if (line.meanScore < MIN_PADDLE_FREE_SCORE) return@filter false
             val lArea = boxArea(line.bbox)
@@ -283,7 +283,17 @@ object DetectionFusion {
                     val ref = min(min(aw, ah), min(bw, bh))
                     dx <= ref * 0.35f && dy <= ref * 0.35f
                 }
-                if (merge) union(i, j)
+                if (merge) {
+                    val ux1 = min(a[0], b[0])
+                    val uy1 = min(a[1], b[1])
+                    val ux2 = max(a[2], b[2])
+                    val uy2 = max(a[3], b[3])
+                    val unionArea = (ux2 - ux1).toFloat() * (uy2 - uy1).toFloat()
+                    val sumArea = aw * ah + bw * bh
+                    if (dx <= 0f || dy <= 0f || unionArea <= sumArea * 3.2f) {
+                        union(i, j)
+                    }
+                }
             }
         }
 

@@ -80,11 +80,17 @@ internal class LiteRtVisionRunner(
         inputBuffers[index].writeFloat(data)
     }
 
+    fun writeInputBytes(index: Int, data: ByteArray) {
+        inputBuffers[index].writeInt8(data)
+    }
+
     fun writeInputLongs(index: Int, data: LongArray) {
         inputBuffers[index].writeLong(data)
     }
 
     fun readOutputFloats(index: Int): FloatArray = outputBuffers[index].readFloat()
+
+    fun readOutputBytes(index: Int): ByteArray = outputBuffers[index].readInt8()
 
     fun readOutputInts(index: Int): IntArray = outputBuffers[index].readInt()
 

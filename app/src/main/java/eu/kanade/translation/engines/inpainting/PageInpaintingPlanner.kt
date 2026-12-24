@@ -3,6 +3,7 @@ package eu.kanade.translation.engines.inpainting
 import eu.kanade.translation.engines.vision.ocr.BoxGeometry
 import eu.kanade.translation.model.InpaintMaskBox
 import eu.kanade.translation.model.PageTranslation
+import eu.kanade.translation.model.StageStatus
 import eu.kanade.translation.model.TranslationBlock
 import kotlin.math.max
 
@@ -52,18 +53,85 @@ object PageInpaintingPlanner {
      */
     fun build(pageTranslation: PageTranslation): InpaintingInput {
         val persisted = pageTranslation.inpaintMaskBoxes
-        if (persisted.isNotEmpty()) {
+        val raw = if (persisted.isNotEmpty()) {
             val boxes = persisted.map { it.toIntArray() }
             val extraDetectorCount = persisted.count { it.label == DETECTOR_TEXT_LABEL }
-            return InpaintingInput(
+            InpaintingInput(
                 boxes = boxes,
                 labels = persisted.map { it.label },
                 extraDetectorCount = extraDetectorCount,
                 source = MaskSource.PERSISTED,
             )
+        } else {
+            recomputeFromLiveDetections(pageTranslation)
         }
-        return recomputeFromLiveDetections(pageTranslation)
+        return filterUntranslatedBlocks(raw, pageTranslation)
     }
+
+    /**
+     * Safety net: when translation has already run, never erase a block whose
+     * translation ended up blank (leaving an empty hole over original art/text).
+     * Watermarks removed from [PageTranslation.blocks] are untouched.
+     */
+    private fun filterUntranslatedBlocks(
+        input: InpaintingInput,
+        pageTranslation: PageTranslation,
+    ): InpaintingInput {
+        if (input.isEmpty) return input
+        val translationCompleted = pageTranslation.translationStatus == StageStatus.READY ||
+            pageTranslation.blocks.any { it.translation.isNotBlank() }
+        if (!translationCompleted) return input
+
+        val untranslated = pageTranslation.blocks.filter { it.translation.isBlank() }
+        if (untranslated.isEmpty()) return input
+
+        val translatedBlocks = pageTranslation.blocks.filter { it.translation.isNotBlank() }
+        val translatedTextBoxes = translatedBlocks.mapNotNull { blockTextBox(it) }
+        val translatedParentBoxes = translatedBlocks
+            .filter { it.parentWidth > 0f && it.parentHeight > 0f }
+            .map { parentBox(it) }
+            .filterValid()
+
+        val skipTextBoxes = untranslated.mapNotNull { blockTextBox(it) }
+        val skipBubbleBoxes = untranslated
+            .filter { it.parentWidth > 0f && it.parentHeight > 0f }
+            .map { parentBox(it) }
+            .filterValid()
+            .filter { bubble ->
+                translatedParentBoxes.none { BoxGeometry.iou(bubble, it) >= 0.60f } &&
+                    translatedTextBoxes.none { BoxGeometry.iou(bubble, it) >= 0.25f }
+            }
+
+        val keptBoxes = ArrayList<IntArray>(input.boxes.size)
+        val keptLabels = ArrayList<Int>(input.labels.size)
+        var keptExtra = 0
+        for (i in input.boxes.indices) {
+            val box = input.boxes[i]
+            val label = input.labels[i]
+            val matchesSkippedBubble = label == BUBBLE_LABEL &&
+                skipBubbleBoxes.any { BoxGeometry.iou(box, it) >= 0.85f }
+            val matchesSkippedText = label != BUBBLE_LABEL &&
+                skipTextBoxes.any { BoxGeometry.iou(box, it) >= 0.60f } &&
+                translatedTextBoxes.none { BoxGeometry.iou(box, it) >= 0.40f }
+            if (matchesSkippedBubble || matchesSkippedText) continue
+            keptBoxes.add(box)
+            keptLabels.add(label)
+            if (label == DETECTOR_TEXT_LABEL) keptExtra++
+        }
+        return InpaintingInput(
+            boxes = keptBoxes,
+            labels = keptLabels,
+            extraDetectorCount = keptExtra,
+            source = input.source,
+        )
+    }
+
+    private fun parentBox(block: TranslationBlock): IntArray = intArrayOf(
+        block.parentX.toInt(),
+        block.parentY.toInt(),
+        (block.parentX + block.parentWidth).toInt(),
+        (block.parentY + block.parentHeight).toInt(),
+    )
 
     /**
      * Captures the durable erase mask from the recognition result. Call once, at

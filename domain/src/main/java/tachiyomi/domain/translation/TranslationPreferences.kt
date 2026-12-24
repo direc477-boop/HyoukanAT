@@ -312,6 +312,14 @@ class TranslationPreferences(
     fun translationFreeTextBackdrop() =
         preferenceStore.getBoolean("translation_free_text_backdrop", false)
 
+    /**
+     * Include free-text sound effects (SFX) outside speech bubbles for OCR,
+     * inpainting, and translation. Disabling switches to dialogue-only mode,
+     * preserving faces and background artwork from aggressive SFX erasing.
+     */
+    fun translationIncludeSfx() =
+        preferenceStore.getBoolean("translation_include_sfx", true)
+
     //endregion
 
     companion object {

@@ -199,24 +199,153 @@ def export_litert_fp16(
     }
 
 
+def build_representative_dataset(tile_size: int, count: int = 32):
+    """Deterministic manga/comic calibration tiles (pure white, black ink, screentones,
+    gradients, and color patches) so W8A8 quantization stays reproducible on any machine."""
+    rng = np.random.default_rng(seed=4242)
+    yy, xx = np.mgrid[0:tile_size, 0:tile_size].astype(np.float32)
+    for i in range(count):
+        if i == 0:
+            # Pure white paper + black ink lines (anchors white/black quantization endpoints)
+            img = np.ones((tile_size, tile_size, 3), dtype=np.float32)
+            img[::16, :, :] = 0.0
+            img[:, ::24, :] = 0.0
+        elif i == 1:
+            # Pure black + white text strokes
+            img = np.zeros((tile_size, tile_size, 3), dtype=np.float32)
+            img[tile_size // 4 : tile_size // 2, ::8, :] = 1.0
+        elif i < 12:
+            # Manga screentone halftone dot patterns over gray/white
+            freq = 0.4 + 0.15 * i
+            tone = 0.5 + 0.5 * np.sin(xx * freq) * np.sin(yy * freq)
+            gray = np.clip(tone * 0.8 + 0.2 * rng.uniform(0.0, 1.0), 0.0, 1.0)
+            img = np.stack([gray, gray, gray], axis=-1).astype(np.float32)
+        elif i < 22:
+            # Smooth gradients + sharp edges (color & grayscale)
+            gx = xx / max(1, tile_size - 1)
+            gy = yy / max(1, tile_size - 1)
+            c0 = np.clip(gx * rng.uniform(0.6, 1.0) + rng.uniform(0.0, 0.2), 0.0, 1.0)
+            c1 = np.clip(gy * rng.uniform(0.6, 1.0) + rng.uniform(0.0, 0.2), 0.0, 1.0)
+            c2 = np.clip((1.0 - gx) * rng.uniform(0.6, 1.0), 0.0, 1.0)
+            img = np.stack([c0, c1, c2], axis=-1).astype(np.float32)
+        else:
+            # Random noisy patches spanning full [0, 1] dynamic range
+            img = rng.uniform(0.0, 1.0, size=(tile_size, tile_size, 3)).astype(np.float32)
+        yield [img[np.newaxis, ...]]
+
+
+def export_litert_w8a8(
+    state_dict: dict[str, torch.Tensor],
+    out_path: Path,
+    tile_size: int,
+    sample_nchw: np.ndarray,
+    pt_ref: np.ndarray,
+) -> dict:
+    import tensorflow as tf
+
+    s2d_to_pt = [c * 4 + r * 2 + s for r in range(2) for s in range(2) for c in range(3)]
+    conv_indices = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22]
+
+    weights_tf: list[tuple[tf.Tensor, tf.Tensor, bool]] = []
+    for idx in conv_indices:
+        w = state_dict[f"model.{idx}.weight"].detach().cpu().numpy()
+        b = state_dict[f"model.{idx}.bias"].detach().cpu().numpy()
+        if idx == 0:
+            perm_in = s2d_to_pt + [12]
+            w = w[:, perm_in, :, :]
+        if idx == 22:
+            w = w[s2d_to_pt, :, :, :]
+            b = b[s2d_to_pt]
+        w_hwio = np.transpose(w, (2, 3, 1, 0)).copy()
+        weights_tf.append((
+            tf.constant(w_hwio, dtype=tf.float32),
+            tf.constant(b, dtype=tf.float32),
+            idx != 22,
+        ))
+
+    sigma_const = tf.constant(
+        np.full((1, tile_size // 2, tile_size // 2, 1), SIGMA, dtype=np.float32),
+        dtype=tf.float32,
+    )
+
+    class FFDNetTF(tf.Module):
+        @tf.function(input_signature=[tf.TensorSpec(shape=[1, tile_size, tile_size, 3], dtype=tf.float32, name="input")])
+        def __call__(self, image):
+            x = tf.nn.space_to_depth(image, block_size=2)
+            x = tf.concat([x, sigma_const], axis=-1)
+            for w_t, b_t, use_relu in weights_tf:
+                x = tf.nn.conv2d(x, w_t, strides=1, padding="SAME")
+                x = tf.nn.bias_add(x, b_t)
+                if use_relu:
+                    x = tf.nn.relu(x)
+            return {"output": tf.clip_by_value(tf.nn.depth_to_space(x, block_size=2), 0.0, 1.0)}
+
+    tf_module = FFDNetTF()
+    concrete = tf_module.__call__.get_concrete_function()
+    converter = tf.lite.TFLiteConverter.from_concrete_functions([concrete], tf_module)
+    converter.optimizations = [tf.lite.Optimize.DEFAULT]
+    converter.representative_dataset = lambda: build_representative_dataset(tile_size, count=32)
+    converter.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS_INT8]
+    converter.inference_input_type = tf.uint8
+    converter.inference_output_type = tf.uint8
+    tflite_bytes = converter.convert()
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(tflite_bytes)
+
+    interp = tf.lite.Interpreter(model_path=str(out_path))
+    interp.allocate_tensors()
+    ops = sorted({op["op_name"] for op in interp._get_ops_details()})
+    flex_ops = [op for op in ops if op.startswith("Flex")]
+    if flex_ops:
+        raise RuntimeError(f"Prohibited Flex ops in {out_path.name}: {flex_ops}")
+
+    in_det = interp.get_input_details()[0]
+    out_det = interp.get_output_details()[0]
+    sample_nhwc = np.transpose(sample_nchw, (0, 2, 3, 1)).copy()
+    sample_u8 = np.clip(np.round(sample_nhwc * 255.0), 0, 255).astype(np.uint8)
+    interp.set_tensor(in_det["index"], sample_u8)
+    interp.invoke()
+    out_u8 = interp.get_tensor(out_det["index"]).astype(np.float32) / 255.0
+    out_nchw = np.transpose(out_u8, (0, 3, 1, 2))
+    diff = np.abs(out_nchw - pt_ref)
+    mse = float(np.mean(diff ** 2))
+    psnr = float(10.0 * np.log10(1.0 / max(mse, 1e-12)))
+    return {
+        "file": str(out_path),
+        "size_bytes": out_path.stat().st_size,
+        "sha256": sha256_file(out_path),
+        "input": {"name": in_det["name"], "shape": [int(v) for v in in_det["shape"]], "dtype": str(in_det["dtype"])},
+        "output": {"name": out_det["name"], "shape": [int(v) for v in out_det["shape"]], "dtype": str(out_det["dtype"])},
+        "ops": ops,
+        "mae_vs_pytorch_fp32": round(float(diff.mean()), 6),
+        "psnr_db_vs_pytorch_fp32": round(psnr, 2),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True, help="Path to ffdnet_color.pth")
     parser.add_argument("--output", type=Path, default=None, help="Single output path (.onnx or .tflite) for fetch_models.py")
     parser.add_argument("--onnx-out", type=Path, default=None, help="Output path for ffdnet_fp16.onnx")
     parser.add_argument("--tflite-out", type=Path, default=None, help="Output path for ffdnet_512_fp16.tflite")
+    parser.add_argument("--w8a8-out", type=Path, default=None, help="Output path for ffdnet_512_w8a8.tflite")
     parser.add_argument("--tile-size", type=int, default=512, help="Static tile size for LiteRT model (default: 512)")
     args = parser.parse_args()
 
     onnx_out = args.onnx_out
     tflite_out = args.tflite_out
+    w8a8_out = args.w8a8_out
     if args.output is not None:
-        if args.output.suffix.lower() == ".tflite":
+        name_lower = args.output.name.lower()
+        if name_lower.endswith("_w8a8.tflite"):
+            w8a8_out = args.output
+        elif args.output.suffix.lower() == ".tflite":
             tflite_out = args.output
         else:
             onnx_out = args.output
-    if onnx_out is None and tflite_out is None:
-        parser.error("Specify --output or at least one of --onnx-out / --tflite-out")
+    if onnx_out is None and tflite_out is None and w8a8_out is None:
+        parser.error("Specify --output or at least one of --onnx-out / --tflite-out / --w8a8-out")
 
     sd = torch.load(str(args.source), map_location="cpu", weights_only=False)
     model = FFDNetColor().eval()
@@ -232,6 +361,8 @@ def main() -> int:
         report["onnx_fp16"] = export_onnx_fp16(model, onnx_out, sample_nchw, pt_ref)
     if tflite_out is not None:
         report["litert_fp16"] = export_litert_fp16(sd, tflite_out, args.tile_size, sample_nchw, pt_ref)
+    if w8a8_out is not None:
+        report["litert_w8a8"] = export_litert_w8a8(sd, w8a8_out, args.tile_size, sample_nchw, pt_ref)
     print(json.dumps(report, indent=2), flush=True)
     return 0
 

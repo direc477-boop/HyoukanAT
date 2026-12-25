@@ -215,6 +215,11 @@ internal class NpuMangaColorizationEngine(
     }
 
     @Synchronized
+    override fun resetChapterPalette() {
+        paletteHints.reset()
+    }
+
+    @Synchronized
     override fun close() {
         closeRuntime()
         paletteHints.reset()

@@ -21,6 +21,9 @@ interface PageColorizationEngine : AutoCloseable {
     /** Init failure cause; non-null marks a hard-fail route that must surface, never silently skip. */
     fun initializationError(): String? = null
 
+    /** Clears accumulated chapter-level color palette hints before starting a new chapter. */
+    fun resetChapterPalette() {}
+
     /**
      * Colorizes a B&W manga page. [seed] is honored only by stochastic backends
      * (deterministic engines ignore it). Returns the result at the source

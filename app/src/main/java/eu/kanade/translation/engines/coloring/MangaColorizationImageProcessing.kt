@@ -261,6 +261,24 @@ internal object MangaColorizationImageProcessing {
     fun shouldTileWideSpread(width: Int, height: Int, minDimension: Int = 192): Boolean =
         height >= minDimension && width.toLong() * 10L > height.toLong() * 13L
 
+    /** Pure JVM-testable horizontal tile layout `(tileWidth, List<(actualLeft, actualWidth)>)`. */
+    internal fun computeWideSpreadTiles(width: Int, height: Int): Pair<Int, List<Pair<Int, Int>>> {
+        val tileWidth = maxOf((height * 4) / 5, (width * 56) / 100).coerceIn(minOf(512, width), width)
+        if (tileWidth >= width) return tileWidth to listOf(0 to width)
+        val overlap = (tileWidth / 6).coerceIn(48, 240).coerceAtMost(tileWidth / 2)
+        val step = (tileWidth - overlap).coerceAtLeast(1)
+        val tiles = ArrayList<Pair<Int, Int>>()
+        var left = 0
+        while (true) {
+            val actualLeft = if (left + tileWidth >= width) (width - tileWidth).coerceAtLeast(0) else left
+            val actualWidth = minOf(tileWidth, width - actualLeft)
+            tiles.add(actualLeft to actualWidth)
+            if (actualLeft + actualWidth >= width) break
+            left += step
+        }
+        return tileWidth to tiles
+    }
+
     /**
      * Colorizes a wide double-page spread (`width > height * 1.3`, e.g. `3000x1500`) in overlapping
      * horizontal panels with smooth cosine blending so portrait `512x768` letterboxing never crushes
@@ -272,21 +290,18 @@ internal object MangaColorizationImageProcessing {
     ): Bitmap {
         val w = source.width
         val h = source.height
-        val tileWidth = maxOf((h * 4) / 5, (w * 56) / 100).coerceIn(minOf(512, w), w)
-        if (tileWidth >= w) return colorizeTile(source)
-        val overlap = (tileWidth / 6).coerceIn(48, 240).coerceAtMost(tileWidth / 2)
-        val step = (tileWidth - overlap).coerceAtLeast(1)
+        val (tileWidth, tiles) = computeWideSpreadTiles(w, h)
+        if (tiles.size <= 1) return colorizeTile(source)
 
         val output = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val prevRowPixels = IntArray(overlap)
+        // The final right-aligned tile snaps to (w - tileWidth), so its overlap with prevRight
+        // can be up to tileWidth pixels (wider than nominal `overlap`).
+        val prevRowPixels = IntArray(tileWidth)
         val curTileRow = IntArray(tileWidth)
         var prevRight = 0
-        var left = 0
         var firstTile = true
 
-        while (true) {
-            val actualLeft = if (left + tileWidth >= w) (w - tileWidth).coerceAtLeast(0) else left
-            val actualWidth = minOf(tileWidth, w - actualLeft)
+        for ((actualLeft, actualWidth) in tiles) {
             val crop = Bitmap.createBitmap(source, actualLeft, 0, actualWidth, h)
             val coloredCrop = try {
                 colorizeTile(crop)
@@ -327,8 +342,6 @@ internal object MangaColorizationImageProcessing {
             } finally {
                 if (coloredCrop !== source && !coloredCrop.isRecycled) coloredCrop.recycle()
             }
-            if (actualLeft + actualWidth >= w) break
-            left += step
         }
         return output
     }

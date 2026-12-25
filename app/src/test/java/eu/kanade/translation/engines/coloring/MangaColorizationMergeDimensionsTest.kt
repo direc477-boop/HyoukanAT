@@ -43,7 +43,29 @@ class MangaColorizationMergeDimensionsTest {
     fun `wide spread tiling predicate triggers only on genuine double-page spreads`() {
         MangaColorizationImageProcessing.shouldTileWideSpread(3000, 1500) shouldBe true
         MangaColorizationImageProcessing.shouldTileWideSpread(2770, 1500) shouldBe true
+        MangaColorizationImageProcessing.shouldTileWideSpread(800, 558) shouldBe true
         MangaColorizationImageProcessing.shouldTileWideSpread(1125, 1500) shouldBe false
         MangaColorizationImageProcessing.shouldTileWideSpread(1125, 100) shouldBe false
+    }
+
+    @Test
+    fun `wide spread tile layout keeps snapped final overlap within tileWidth buffer bounds`() {
+        for ((w, h) in listOf(800 to 558, 800 to 502, 2770 to 1500, 3000 to 1500)) {
+            val (tileWidth, tiles) = MangaColorizationImageProcessing.computeWideSpreadTiles(w, h)
+            (tiles.size >= 2) shouldBe true
+            tiles.first().first shouldBe 0
+            val last = tiles.last()
+            (last.first + last.second) shouldBe w
+            var prevRight = 0
+            tiles.forEachIndexed { idx, (left, actualW) ->
+                (actualW <= tileWidth) shouldBe true
+                if (idx > 0) {
+                    val blendCols = (prevRight - left).coerceIn(0, actualW)
+                    (blendCols > 0) shouldBe true
+                    (blendCols <= tileWidth) shouldBe true
+                }
+                prevRight = left + actualW
+            }
+        }
     }
 }

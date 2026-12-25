@@ -74,6 +74,7 @@ def build_mcv2_tf_module(
     height: int = MODEL_HEIGHT,
     width: int = MODEL_WIDTH,
     decompose_d2s_for_w8a16: bool = False,
+    min_group_channels: int = 1,
 ) -> tf.Module:
     graph = model_onnx.graph
     inits: dict[str, np.ndarray] = {
@@ -130,6 +131,29 @@ def build_mcv2_tf_module(
             padded_w = np.zeros((w_oihw.shape[0], MODEL_CHANNELS, w_oihw.shape[2], w_oihw.shape[3]), dtype=np.float32)
             padded_w[:, 0:1, :, :] = w_oihw
             w_oihw = padded_w
+
+        group = int(attrs.get("group", 1))
+        if group > 1 and min_group_channels > 1:
+            k_in = w_oihw.shape[1]
+            k_out = w_oihw.shape[0] // group
+            if k_in < min_group_channels or k_out < min_group_channels:
+                # LiteRT OpenCL (ml_drift) packs weights in 4-channel RGBA slices (`src_x4 = wshape_i / 4`),
+                # failing with `clCreateBuffer(0)` when `wshape_i < 4` (e.g. ResNeXt Stage-1 `(64, 2, 3, 3)`).
+                # Fuse adjacent groups into block-diagonal super-groups of >= min_group_channels.
+                merge = 1
+                while merge < group and (k_in * merge < min_group_channels or k_out * merge < min_group_channels):
+                    merge *= 2
+                while group % merge != 0 and merge < group:
+                    merge += 1
+                merge = min(merge, group)
+                new_k_in = k_in * merge
+                fused_w = np.zeros((w_oihw.shape[0], new_k_in, w_oihw.shape[2], w_oihw.shape[3]), dtype=np.float32)
+                for g_idx in range(group):
+                    sub = g_idx % merge
+                    o0, o1 = g_idx * k_out, (g_idx + 1) * k_out
+                    i0, i1 = sub * k_in, (sub + 1) * k_in
+                    fused_w[o0:o1, i0:i1, :, :] = w_oihw[o0:o1, :, :, :]
+                w_oihw = fused_w
 
         if node.output[0] in crd_d2s_inputs:
             r = crd_d2s_inputs[node.output[0]]
@@ -246,7 +270,12 @@ def build_mcv2_tf_module(
                     x = tensors[node.input[0]]
                     lo = float(inits[node.input[1]]) if len(node.input) > 1 and node.input[1] else float(attrs.get("min", 0.0))
                     hi = float(inits[node.input[2]]) if len(node.input) > 2 and node.input[2] else float(attrs.get("max", 1.0))
-                    tensors[node.output[0]] = tf.clip_by_value(x, lo, hi)
+                    if lo == 0.0:
+                        x = tf.nn.relu(x)
+                    else:
+                        x = tf.maximum(x, tf.constant(np.full((1, 1, 1, 1), lo, dtype=np.float32)))
+                    hi_4d = tf.constant(np.full((1, 1, 1, 1), hi, dtype=np.float32))
+                    tensors[node.output[0]] = tf.minimum(x, hi_4d)
                 else:
                     raise NotImplementedError(f"Unsupported ONNX op in MCV2: {op}")
 
@@ -380,6 +409,7 @@ def convert_colorizer(
         height=MODEL_HEIGHT,
         width=MODEL_WIDTH,
         decompose_d2s_for_w8a16=(mode == "w8a16"),
+        min_group_channels=8 if mode == "fp16" else 1,
     )
     concrete = tf_module.__call__.get_concrete_function()
 

@@ -155,6 +155,7 @@ internal class BatchPageOperation(
             publish(progress, failProgress, onProgress)
             return failProgress
         }
+        coloringEngine.resetChapterPalette()
 
         for (pageKey in remainingKeys) {
             try {
@@ -332,6 +333,7 @@ internal class BatchPageOperation(
         val currentState = store.state.value
 
         prepareEngines()
+        processor.activeColorizationEngine()?.resetChapterPalette()
         val expectedFingerprints = expectedFingerprintsProvider?.invoke()
         val recognitionEngine = recognitionEngineProvider()
         val translator = translatorProvider()

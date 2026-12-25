@@ -1366,6 +1366,15 @@ class RoiPageRecognitionEngine(
         // resumed batch still erases detector-only + watermark regions, not just
         // the surviving OCR blocks. See PageInpaintingPlanner + contract #14.
         pageTranslation.inpaintMaskBoxes = PageInpaintingPlanner.computeMask(pageTranslation)
+        val rawAnalyzedBlocks = pageTranslation.blocks.size
+        val emptyOcrCount = pageTranslation.blocks.count { it.text.isBlank() }
+        if (emptyOcrCount > 0) {
+            // Strip blank-text OCR blocks AFTER PageInpaintingPlanner.computeMask has
+            // suppressed overlapping detector-only candidates so direct callers and
+            // batch loops never run translation or inpainting on empty OCR regions.
+            pageTranslation.blocks.removeAll { it.text.isBlank() }
+            pageTranslation.ocrBlockCount = pageTranslation.blocks.size
+        }
         val elapsedMs = (System.nanoTime() - startTime) / 1_000_000
         val paddleBatchSize = localPaddlePageCoordinator?.validatedBatchSize?.value ?: 1
         val paddleBatched = localPaddlePageCoordinator != null && paddleBatchSize > 1
@@ -1388,8 +1397,8 @@ class RoiPageRecognitionEngine(
                 "batchSize=$paddleBatchSize dynamic=$paddleDynamic governorReason=$paddleGovernorReason)"
         }
         logcat(LogPriority.INFO) {
-            "RoiPageRecognitionEngine analyzed ${pageTranslation.blocks.size} blocks " +
-                "emptyOcr=${pageTranslation.blocks.count { it.text.isBlank() }} in ${elapsedMs}ms"
+            "RoiPageRecognitionEngine analyzed $rawAnalyzedBlocks blocks " +
+                "kept=${pageTranslation.blocks.size} emptyOcr=$emptyOcrCount in ${elapsedMs}ms"
         }
         lastDetectMs = detectMs
         lastSegmentMs = segmentMs

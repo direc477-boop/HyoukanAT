@@ -62,6 +62,12 @@ internal class FallbackColorizationEngine(
     }
 
     @Synchronized
+    override fun resetChapterPalette() {
+        primary.resetChapterPalette()
+        fallback.resetChapterPalette()
+    }
+
+    @Synchronized
     override fun close() {
         runCatching { primary.close() }
         runCatching { fallback.close() }

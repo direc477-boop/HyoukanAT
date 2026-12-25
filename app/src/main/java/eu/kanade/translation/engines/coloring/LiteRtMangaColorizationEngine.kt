@@ -209,6 +209,11 @@ internal class LiteRtMangaColorizationEngine(
     }
 
     @Synchronized
+    override fun resetChapterPalette() {
+        paletteHints.reset()
+    }
+
+    @Synchronized
     override fun close() {
         closeRuntime()
         paletteHints.reset()

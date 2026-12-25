@@ -117,6 +117,11 @@ class OnnxMangaColorizationEngine internal constructor(
     }
 
     @Synchronized
+    override fun resetChapterPalette() {
+        paletteHints.reset()
+    }
+
+    @Synchronized
     override fun close() {
         runtime.close()
         runCatching { ffdnetEngine?.close() }

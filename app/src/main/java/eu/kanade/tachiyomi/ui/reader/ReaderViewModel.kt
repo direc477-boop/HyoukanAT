@@ -302,7 +302,8 @@ class ReaderViewModel(
                 readerPreferences.showTranslations().changes(),
                 readerPreferences.translationFloaterEnabled().changes(),
                 readerPreferences.translationFloaterIdleFade().changes(),
-            ) { show, floater, idleFade -> Triple(show, floater, idleFade) },
+                translationPreferences.preferFfdnetDenoising().changes(),
+            ) { show, floater, idleFade, preferFfdnet -> ReaderVisualFlags(show, floater, idleFade, preferFfdnet) },
             combine(
                 translationPreferences.colorizationQualityPreset().changes(),
                 translationPreferences.colorizationSaturation().changes(),
@@ -318,7 +319,7 @@ class ReaderViewModel(
         val (q3, fetchState) = part2
         val (ocrModel, ocrModelEntries) = ocrInfo
         val (readerFlags, colorTuning) = flagsAndTuning
-        val (showTranslatedText, floaterEnabled, floaterIdleFade) = readerFlags
+        val (showTranslatedText, floaterEnabled, floaterIdleFade, preferFfdnetDenoising) = readerFlags
         TranslationSettingsState(
             enabled = q1.a,
             autoTranslate = q1.b,
@@ -344,6 +345,7 @@ class ReaderViewModel(
             colorizationWarmth = colorTuning.warmth,
             colorizationSkipAlreadyColored = colorTuning.skipAlreadyColored,
             colorizationProtectPaperMargins = colorTuning.protectPaperMargins,
+            preferFfdnetDenoising = preferFfdnetDenoising,
             engineCategory = q3.a,
             standardEngine = q3.b,
             deeplApiKey = q3.c,
@@ -355,6 +357,13 @@ class ReaderViewModel(
             aiModelFetchState = fetchState,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TranslationSettingsState())
+
+    private data class ReaderVisualFlags(
+        val showTranslatedText: Boolean,
+        val floaterEnabled: Boolean,
+        val floaterIdleFade: Boolean,
+        val preferFfdnetDenoising: Boolean,
+    )
 
     private data class ColorizationTuningPrefs(
         val preset: ColorizationQualityPreset,
@@ -636,6 +645,10 @@ class ReaderViewModel(
 
     fun setColorizationProtectPaperMargins(protect: Boolean) {
         translationPreferences.colorizationProtectPaperMargins().set(protect)
+    }
+
+    fun setPreferFfdnetDenoising(prefer: Boolean) {
+        translationPreferences.preferFfdnetDenoising().set(prefer)
     }
 
     fun setTranslationUpscalingEnabled(enabled: Boolean) = translationController.setTranslationUpscalingEnabled(enabled)

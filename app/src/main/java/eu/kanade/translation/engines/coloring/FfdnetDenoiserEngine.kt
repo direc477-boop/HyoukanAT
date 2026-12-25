@@ -188,12 +188,9 @@ internal class FfdnetDenoiserEngine(
                 val store = OnnxModelStore(appContext)
                 return Dependencies(
                     resolveModel = {
-                        // Prefer W8A8 LiteRT on NPU-capable devices; otherwise prioritize
-                        // ONNX CPU (~5.0s) over FP16 LiteRT (~37.7s) when ONNX is available.
-                        val w8a8 = if (DeviceCapability.supportsLiteRtNpu) store.ensureFfdnetLiteRtW8a8() else null
-                        w8a8
-                            ?: runCatching { store.ensureFfdnetDenoising() }.getOrNull()
-                            ?: store.ensureFfdnetLiteRtW8a8()
+                        // Prefer tiled LiteRT W8A8 universally (NPU ~0.7s -> 4-thread INT8 XNNPACK CPU ~1.2s, ~500 MB RAM),
+                        // then LiteRT FP16 (GPU OpenCL/GLES), falling back to dynamic ONNX CPU (~5.5s).
+                        store.ensureFfdnetLiteRtW8a8()
                             ?: store.ensureFfdnetLiteRt()
                             ?: store.ensureFfdnetDenoising()
                     },

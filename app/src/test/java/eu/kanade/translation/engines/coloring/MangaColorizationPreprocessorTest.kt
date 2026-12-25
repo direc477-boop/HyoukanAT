@@ -139,5 +139,57 @@ class MangaColorizationPreprocessorTest {
         assertEquals(128f / 255f, result.plane[0], 1e-4f)
     }
 
+    @Test
+    fun `gray plane packs into native NHWC with paper-white pad and sparse 2x2 color hints`() {
+        val content = MangaColorizationLetterbox(width = 3, height = 3, left = 1, top = 1)
+        val gray = FloatArray(9) { idx -> (idx + 1) * 0.1f }
+        val hints = listOf(
+            ChapterColorPaletteHints.HintPatch(x = 0, y = 0, size = 2, r = 0.9f, g = 0.4f, b = 0.2f),
+        )
+        val packed = MangaColorizationPreprocessor.grayNhwcFromGrayPlane(
+            gray = gray,
+            content = content,
+            targetWidth = 5,
+            targetHeight = 5,
+            hints = hints,
+        )
+        assertEquals(5 * 5 * 5, packed.size)
+        // Top-left pad pixel (0, 0): ch0 = 1f (white), ch1..4 = 0f
+        assertEquals(1f, packed[0], 1e-6f)
+        assertEquals(0f, packed[1], 1e-6f)
+        assertEquals(0f, packed[4], 1e-6f)
+
+        // Content origin lands at target (1, 1): hinted 2x2 patch covers (1,1)..(2,2)
+        val p11 = (1 * 5 + 1) * 5
+        assertEquals(0.1f, packed[p11], 1e-6f)
+        assertEquals(0.9f, packed[p11 + 1], 1e-6f)
+        assertEquals(0.4f, packed[p11 + 2], 1e-6f)
+        assertEquals(0.2f, packed[p11 + 3], 1e-6f)
+        assertEquals(1.0f, packed[p11 + 4], 1e-6f)
+
+        // Unhinted content pixel at content (2, 2) -> target (3, 3): ch0 = 0.9f, ch4 mask = 0f
+        val p33 = (3 * 5 + 3) * 5
+        assertEquals(0.9f, packed[p33], 1e-6f)
+        assertEquals(0f, packed[p33 + 1], 1e-6f)
+        assertEquals(0f, packed[p33 + 4], 1e-6f)
+    }
+
+    @Test
+    fun `packDirectNchwWithHints populates planar hint channels without letterbox offset`() {
+        val gray = FloatArray(16) { 0.6f }
+        val hints = listOf(
+            ChapterColorPaletteHints.HintPatch(x = 1, y = 1, size = 2, r = 0.25f, g = 0.5f, b = 0.85f),
+        )
+        val nchw = MangaColorizationPreprocessor.packDirectNchwWithHints(gray, 4, 4, hints)
+        assertEquals(16 * 5, nchw.size)
+        val idx = 1 * 4 + 1
+        assertEquals(0.6f, nchw[idx], 1e-6f)
+        assertEquals(0.25f, nchw[16 + idx], 1e-6f)
+        assertEquals(0.5f, nchw[32 + idx], 1e-6f)
+        assertEquals(0.85f, nchw[48 + idx], 1e-6f)
+        assertEquals(1.0f, nchw[64 + idx], 1e-6f)
+        assertEquals(0f, nchw[64 + 0], 1e-6f)
+    }
+
     private fun syntheticPage(): ByteArray = ScreentoneGateTest().syntheticPage()
 }

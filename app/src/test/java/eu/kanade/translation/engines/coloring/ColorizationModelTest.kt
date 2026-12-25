@@ -21,6 +21,10 @@ class ColorizationModelTest {
             ColorizationModel.MANGA_COLORIZATION_V2_ONNX_CPU
         ColorizationModel.fromPrefOrNull("MANGA_COLORIZATION_V2_LITERT_INT8") shouldBe
             ColorizationModel.MANGA_COLORIZATION_V2_LITERT_INT8
+        ColorizationModel.fromPrefOrNull("MANGA_COLORIZATION_V2_LITERT_GPU_FP16") shouldBe
+            ColorizationModel.MANGA_COLORIZATION_V2_LITERT_GPU_FP16
+        ColorizationModel.fromPrefOrNull("MANGA_COLORIZATION_V2_NPU_W8A8") shouldBe
+            ColorizationModel.MANGA_COLORIZATION_V2_NPU_W8A8
         ColorizationModel.fromPrefOrNull("NONSENSE") shouldBe null
         ColorizationModel.DEFAULT shouldBe ColorizationModel.MANGA_COLORIZATION_V2_ONNX_CPU
     }

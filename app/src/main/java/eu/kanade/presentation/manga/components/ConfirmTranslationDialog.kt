@@ -427,7 +427,7 @@ fun ConfirmTranslationDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "FFDNet pre-denoising (W8A8 NPU)",
+                                    text = "FFDNet pre-denoising (NPU / GPU / CPU)",
                                     fontSize = 12.sp,
                                     color = DesignTokens.TextMuted,
                                     modifier = Modifier.weight(1f),

@@ -233,11 +233,22 @@ class TranslationManager private constructor(
     private fun buildColorizationEngine(model: ColorizationModel): PageColorizationEngine = when (model) {
         ColorizationModel.MANGA_COLORIZATION_V2_ONNX_CPU -> OnnxMangaColorizationEngine(context, translationPreferences)
         ColorizationModel.MANGA_COLORIZATION_V2_LITERT_INT8 -> LiteRtMangaColorizationEngine(context, translationPreferences)
-        ColorizationModel.MANGA_COLORIZATION_V2_NPU_W8A8 -> FallbackColorizationEngine(
-            primaryName = "MCV2-NPU-W8A8",
-            primary = NpuMangaColorizationEngine(context, translationPreferences),
-            fallbackName = "MCV2-LiteRT-W8A8",
+        ColorizationModel.MANGA_COLORIZATION_V2_LITERT_GPU_FP16 -> FallbackColorizationEngine(
+            primaryName = "MCV2-LiteRT-GPU-FP16",
+            primary = LiteRtMangaColorizationEngine.createGpuFp16(context, translationPreferences),
+            fallbackName = "MCV2-LiteRT-CPU-HQ",
             fallback = LiteRtMangaColorizationEngine(context, translationPreferences),
+        )
+        ColorizationModel.MANGA_COLORIZATION_V2_NPU_W8A8 -> FallbackColorizationEngine(
+            primaryName = "MCV2-NPU-W8A16",
+            primary = NpuMangaColorizationEngine(context, translationPreferences),
+            fallbackName = "MCV2-LiteRT-GPU-FP16",
+            fallback = FallbackColorizationEngine(
+                primaryName = "MCV2-LiteRT-GPU-FP16",
+                primary = LiteRtMangaColorizationEngine.createGpuFp16(context, translationPreferences),
+                fallbackName = "MCV2-LiteRT-CPU-HQ",
+                fallback = LiteRtMangaColorizationEngine(context, translationPreferences),
+            ),
         )
     }
 

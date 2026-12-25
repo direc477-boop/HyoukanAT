@@ -108,9 +108,9 @@ object HardwareAutoProfiler {
             HardwareTier.MID_GPU_CPU -> {
                 preferences.translationInpaintingMode().set("BALANCE")
                 preferences.translationInpaintingNeuralModel().set(NeuralInpaintModel.AOT_GAN)
-                preferences.translationColorizationModel().set(ColorizationModel.MANGA_COLORIZATION_V2_LITERT_INT8)
-                preferences.colorizationQualityPreset().set(ColorizationQualityPreset.BALANCED)
-                preferences.preferFfdnetDenoising().set(false)
+                preferences.translationColorizationModel().set(ColorizationModel.MANGA_COLORIZATION_V2_LITERT_GPU_FP16)
+                preferences.colorizationQualityPreset().set(ColorizationQualityPreset.QUALITY)
+                preferences.preferFfdnetDenoising().set(true)
                 preferences.translationUpscalingModel().set(UpscalingModel.ANIMEJANAI_HD_V3_COMPACT_2X)
             }
             HardwareTier.LOW_RAM_CPU -> {

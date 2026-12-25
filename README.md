@@ -72,7 +72,7 @@ This independent fork is not affiliated with or endorsed by Houri, TachiyomiATVi
 | **OCR (Multi-lang)** | `manga_rec_{160..1600}_fp16.tflite` (PaddleOCR v6) | LiteRT GPU | `inference.onnx` (ONNX CPU) |
 | **OCR (Alt / Secondary)** | `mit48pxctc_ocr_int8.onnx` / ML Kit OCR | ONNX CPU (`+24 px` pad) / ML Kit | Optional LiteRT FP16 CPU (`models/ocr-48px-ctc/litert/`) |
 | **Inpainting** | `manga_lama_fused_fp16.tflite` / `aot_512_regen_gap_fp16.tflite` | LiteRT GPU + flat bypass | LiteRT CPU → Classical `FAST` |
-| **Colorization** | `manga_colorize_litert_npu_w8a8.tflite` | **LiteRT NPU** (Qualcomm / MediaTek) | `manga_colorize_litert_w8a8.tflite` / `manga_colorize_int8.onnx` |
+| **Colorization** | `manga_colorize_litert_npu_w8a16.tflite` / `manga_colorize_litert_fp16.tflite` | **LiteRT NPU W8A16** (48.72 dB) / **LiteRT GPU FP16** | `manga_colorize_litert_w8a8.tflite` (41.99 dB) / `manga_colorize_int8.onnx` |
 | **Offline NMT (Optional)** | Fumeto | On-demand download (`SHA-256`) | Optional `-PincludeFumeto=true` |
 
 ---

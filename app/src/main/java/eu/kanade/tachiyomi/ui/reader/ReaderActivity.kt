@@ -581,6 +581,7 @@ class ReaderActivity : BaseActivity() {
                         onColorizationWarmthChange = { viewModel.setColorizationWarmth(it) },
                         onColorizationSkipAlreadyColoredChange = { viewModel.setColorizationSkipAlreadyColored(it) },
                         onColorizationProtectPaperMarginsChange = { viewModel.setColorizationProtectPaperMargins(it) },
+                        onPreferFfdnetDenoisingChange = { viewModel.setPreferFfdnetDenoising(it) },
                         onUpscalingEnabledChange = { viewModel.setTranslationUpscalingEnabled(it) },
                         onUpscalingModelChange = { viewModel.setTranslationUpscalingModel(it) },
                         onColorizeChapterClick = { viewModel.colorizeCurrentChapter() },

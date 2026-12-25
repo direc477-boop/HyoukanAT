@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import androidx.annotation.Keep
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -123,17 +125,17 @@ internal object MangaColorizationImageProcessing {
         return bitmapFromPixels(pixels, width, height)
     }
 
-    /** Ink-aware combine on API 33+ (AGSL) or the CPU twin otherwise/on GPU failure — never a backend fallback. */
+    /** Ink-aware combine on API 33+ (AGSL at up to 8 MP native sharpness) or the CPU twin (1.5 MP cap) otherwise. */
     fun combineColoredWithSource(
         source: Bitmap,
         coloredWork: Bitmap,
         postParams: ColorizationPostParams = ColorizationPostParams(),
     ): Bitmap {
-        val (mergeWidth, mergeHeight) = mergeDimensions(source.width, source.height)
         if (AgslChromaCombiner.supported) {
             try {
+                val (agslWidth, agslHeight) = agslMergeDimensions(source.width, source.height)
                 return scaleBackToSource(
-                    AgslChromaCombiner.combine(source, coloredWork, mergeWidth, mergeHeight, postParams),
+                    AgslChromaCombiner.combine(source, coloredWork, agslWidth, agslHeight, postParams),
                     source,
                 )
             } catch (failure: Throwable) {
@@ -141,7 +143,8 @@ internal object MangaColorizationImageProcessing {
                 logcat(LogPriority.WARN, failure) { "AGSL chroma combine failed; using CPU ink-aware merge" }
             }
         }
-        return scaleBackToSource(mergeWithInkAwareCpu(source, coloredWork, mergeWidth, mergeHeight, postParams), source)
+        val (cpuWidth, cpuHeight) = mergeDimensions(source.width, source.height)
+        return scaleBackToSource(mergeWithInkAwareCpu(source, coloredWork, cpuWidth, cpuHeight, postParams), source)
     }
 
     /** Suppresses color bleed on bright interiors inside known text/speech-bubble rectangles. */
@@ -221,7 +224,8 @@ internal object MangaColorizationImageProcessing {
                     if (blendRows > 0) {
                         output.getPixels(prevOverlapPixels, 0, w, 0, actualTop, w, blendRows)
                         for (ry in 0 until blendRows) {
-                            val alpha = (ry + 1).toFloat() / (blendRows + 1).toFloat()
+                            val linearT = (ry + 1).toFloat() / (blendRows + 1).toFloat()
+                            val alpha = (0.5 * (1.0 - cos(PI * linearT))).toFloat().coerceIn(0f, 1f)
                             val inv = 1f - alpha
                             coloredCrop.getPixels(curRowPixels, 0, w, 0, ry, w, 1)
                             val prevOffset = ry * w
@@ -253,16 +257,97 @@ internal object MangaColorizationImageProcessing {
         return output
     }
 
-    /** Capped merge dimensions preserving aspect; [MAX_MERGE_PIXELS] bounds work size on both paths. */
-    fun mergeDimensions(sourceWidth: Int, sourceHeight: Int): Pair<Int, Int> {
+    /** True when a landscape/double-page spread is wide enough to benefit from horizontal tiling (`width > 1.3 * height`). */
+    fun shouldTileWideSpread(width: Int, height: Int, minDimension: Int = 192): Boolean =
+        height >= minDimension && width.toLong() * 10L > height.toLong() * 13L
+
+    /**
+     * Colorizes a wide double-page spread (`width > height * 1.3`, e.g. `3000x1500`) in overlapping
+     * horizontal panels with smooth cosine blending so portrait `512x768` letterboxing never crushes
+     * vertical detail down to `512x256`.
+     */
+    fun colorizeWideSpreadTiled(
+        source: Bitmap,
+        colorizeTile: (Bitmap) -> Bitmap,
+    ): Bitmap {
+        val w = source.width
+        val h = source.height
+        val tileWidth = maxOf((h * 4) / 5, (w * 56) / 100).coerceIn(minOf(512, w), w)
+        if (tileWidth >= w) return colorizeTile(source)
+        val overlap = (tileWidth / 6).coerceIn(48, 240).coerceAtMost(tileWidth / 2)
+        val step = (tileWidth - overlap).coerceAtLeast(1)
+
+        val output = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val prevRowPixels = IntArray(overlap)
+        val curTileRow = IntArray(tileWidth)
+        var prevRight = 0
+        var left = 0
+        var firstTile = true
+
+        while (true) {
+            val actualLeft = if (left + tileWidth >= w) (w - tileWidth).coerceAtLeast(0) else left
+            val actualWidth = minOf(tileWidth, w - actualLeft)
+            val crop = Bitmap.createBitmap(source, actualLeft, 0, actualWidth, h)
+            val coloredCrop = try {
+                colorizeTile(crop)
+            } finally {
+                if (crop !== source && !crop.isRecycled) crop.recycle()
+            }
+            try {
+                if (firstTile) {
+                    val pixels = IntArray(actualWidth * h)
+                    coloredCrop.getPixels(pixels, 0, actualWidth, 0, 0, actualWidth, h)
+                    output.setPixels(pixels, 0, actualWidth, actualLeft, 0, actualWidth, h)
+                    firstTile = false
+                } else {
+                    val blendCols = (prevRight - actualLeft).coerceIn(0, actualWidth)
+                    val alphas = FloatArray(blendCols) { cx ->
+                        val t = (cx + 1).toFloat() / (blendCols + 1).toFloat()
+                        (0.5 * (1.0 - cos(PI * t))).toFloat().coerceIn(0f, 1f)
+                    }
+                    for (y in 0 until h) {
+                        coloredCrop.getPixels(curTileRow, 0, actualWidth, 0, y, actualWidth, 1)
+                        if (blendCols > 0) {
+                            output.getPixels(prevRowPixels, 0, blendCols, actualLeft, y, blendCols, 1)
+                            for (cx in 0 until blendCols) {
+                                val alpha = alphas[cx]
+                                val inv = 1f - alpha
+                                val p0 = prevRowPixels[cx]
+                                val p1 = curTileRow[cx]
+                                val r = (((p0 shr 16) and 0xFF) * inv + ((p1 shr 16) and 0xFF) * alpha).toInt().coerceIn(0, 255)
+                                val g = (((p0 shr 8) and 0xFF) * inv + ((p1 shr 8) and 0xFF) * alpha).toInt().coerceIn(0, 255)
+                                val b = ((p0 and 0xFF) * inv + (p1 and 0xFF) * alpha).toInt().coerceIn(0, 255)
+                                curTileRow[cx] = argb(r, g, b)
+                            }
+                        }
+                        output.setPixels(curTileRow, 0, actualWidth, actualLeft, y, actualWidth, 1)
+                    }
+                }
+                prevRight = actualLeft + actualWidth
+            } finally {
+                if (coloredCrop !== source && !coloredCrop.isRecycled) coloredCrop.recycle()
+            }
+            if (actualLeft + actualWidth >= w) break
+            left += step
+        }
+        return output
+    }
+
+    /** Capped CPU merge dimensions preserving aspect ([MAX_MERGE_PIXELS] = 1.5 MP). */
+    fun mergeDimensions(sourceWidth: Int, sourceHeight: Int, maxPixels: Long = MAX_MERGE_PIXELS): Pair<Int, Int> {
         require(sourceWidth > 0 && sourceHeight > 0) { "Source dimensions must be positive" }
+        require(maxPixels > 0L) { "maxPixels must be positive" }
         val pixels = sourceWidth.toLong() * sourceHeight
-        if (pixels <= MAX_MERGE_PIXELS) return sourceWidth to sourceHeight
-        val shrink = sqrt(MAX_MERGE_PIXELS.toDouble() / pixels)
+        if (pixels <= maxPixels) return sourceWidth to sourceHeight
+        val shrink = sqrt(maxPixels.toDouble() / pixels)
         val width = (sourceWidth * shrink).roundToInt().coerceAtLeast(1)
         val height = (sourceHeight * shrink).roundToInt().coerceAtLeast(1)
         return width to height
     }
+
+    /** GPU AGSL merge dimensions preserving native line-art sharpness up to [MAX_AGSL_MERGE_PIXELS] (8 MP). */
+    fun agslMergeDimensions(sourceWidth: Int, sourceHeight: Int): Pair<Int, Int> =
+        mergeDimensions(sourceWidth, sourceHeight, MAX_AGSL_MERGE_PIXELS)
 
     private fun scaleBackToSource(merged: Bitmap, source: Bitmap): Bitmap {
         if (merged.width == source.width && merged.height == source.height) return merged
@@ -320,6 +405,7 @@ internal object MangaColorizationImageProcessing {
         (0xFF shl 24) or (red shl 16) or (green shl 8) or blue
 
     private const val MAX_MERGE_PIXELS = 1_500_000L
+    internal const val MAX_AGSL_MERGE_PIXELS = 8_000_000L
 }
 
 /** Post-processing controls applied during AGSL/CPU Lab chroma combine. */

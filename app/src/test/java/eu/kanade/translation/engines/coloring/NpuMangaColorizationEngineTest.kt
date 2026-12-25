@@ -94,7 +94,7 @@ class NpuMangaColorizationEngineTest {
         engine.isAvailable() shouldBe true
         engine.initializationError() shouldBe null
         engine.currentStamp() shouldContain "NPU"
-        engine.currentStamp() shouldContain "W8A8"
+        engine.currentStamp() shouldContain "W8A16"
         engine.currentStamp() shouldContain "768x512"
         engine.currentStamp() shouldContain NpuMangaColorizationEngine.EXPECTED_ARTIFACT_SHA256
     }

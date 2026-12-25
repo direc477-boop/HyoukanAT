@@ -1,13 +1,12 @@
 package eu.kanade.translation.engines.coloring
 
 import kotlin.math.abs
+import kotlin.math.exp
 
 /**
- * CPU twin of AgslChromaCombiner's Variant C combine (the user's stage3_merge_experiment formula):
- * Rec.601 gray -> smoothstep(0.12, 0.45) ink protection -> strength-scaled L mix; a/b from the work
- * layer; output clamped to [0,1]. Lab conversion reuses LineArtMerger's kornia-pinned helpers, which
- * are formula-equivalent to the AGSL helpers, so both paths compute the same math on different
- * hardware — this is not a rendered-bitmap parity claim.
+ * CPU twin of AgslChromaCombiner's Variant C combine + edge-guided Joint Bilateral chroma filter:
+ * Rec.601 gray -> smoothstep(0.12, 0.45) ink protection -> strength-scaled L mix; edge-snapped a/b
+ * from the work layer; output clamped to [0,1].
  */
 internal object CpuChromaCombiner {
 
@@ -22,9 +21,14 @@ internal object CpuChromaCombiner {
         require(origRgb01.size == coloredRgb01.size) { "orig/work buffer size mismatch" }
         require(postParams.shadingStrength in 0f..1f) { "shading strength must be in [0,1]" }
         val origLab = LineArtMerger.rgbToLab(origRgb01)
-        val coloredLab = LineArtMerger.rgbToLab(coloredRgb01)
-        val merged = FloatArray(origRgb01.size)
+        val rawColoredLab = LineArtMerger.rgbToLab(coloredRgb01)
         val hasDims = width > 0 && height > 0 && width * height == origRgb01.size / 3
+        val coloredLab = if (hasDims && width >= 3 && height >= 3) {
+            guidedFilterLabChroma(origLab, rawColoredLab, width, height)
+        } else {
+            rawColoredLab
+        }
+        val merged = FloatArray(origRgb01.size)
         for (p in 0 until origRgb01.size / 3) {
             val offset = p * 3
             val gray = 0.299f * origRgb01[offset] +
@@ -52,6 +56,83 @@ internal object CpuChromaCombiner {
             merged[offset + 2] = (coloredLab[offset + 2] * postParams.saturation + postParams.warmth * 16f) * chromaKeep
         }
         return LineArtMerger.labToRgb(merged)
+    }
+
+    /**
+     * Joint Bilateral + gradient-flatness chroma filter guided by full-resolution [origLab] lightness (L in [0..100]).
+     * Downweights edge-straddling pixels and pulls clean uncontaminated chroma from flat interior neighbors.
+     */
+    internal fun guidedFilterLabChroma(
+        origLab: FloatArray,
+        coloredLab: FloatArray,
+        width: Int,
+        height: Int,
+    ): FloatArray {
+        val out = coloredLab.copyOf()
+        val pixelCount = width * height
+        val flatness = FloatArray(pixelCount)
+        // L is in [0..100]; gradient^2 scale 1 / (2 * 14^2) = 1 / 392
+        val invGradScale = 1f / 392f
+        for (y in 0 until height) {
+            val ym = (y - 1).coerceAtLeast(0)
+            val yp = (y + 1).coerceAtMost(height - 1)
+            for (x in 0 until width) {
+                val xm = (x - 1).coerceAtLeast(0)
+                val xp = (x + 1).coerceAtMost(width - 1)
+                val gx = origLab[(y * width + xp) * 3] - origLab[(y * width + xm) * 3]
+                val gy = origLab[(yp * width + x) * 3] - origLab[(ym * width + x) * 3]
+                flatness[y * width + x] = 0.08f + 0.92f * exp(-(gx * gx + gy * gy) * invGradScale)
+            }
+        }
+
+        // L is in [0..100]; sigma_L = 11.0 -> inv(2 * 11^2) = 1 / 242
+        val invTwoSigmaLSq = 1f / 242f
+        val radius = 2
+        for (y in 0 until height) {
+            val yMin = (y - radius).coerceAtLeast(0)
+            val yMax = (y + radius).coerceAtMost(height - 1)
+            for (x in 0 until width) {
+                val pCenter = y * width + x
+                val cIdx = pCenter * 3
+                val centerL = origLab[cIdx]
+                val centerW = flatness[pCenter]
+                var sumL = coloredLab[cIdx] * centerW
+                var sumA = coloredLab[cIdx + 1] * centerW
+                var sumB = coloredLab[cIdx + 2] * centerW
+                var sumW = centerW
+                val xMin = (x - radius).coerceAtLeast(0)
+                val xMax = (x + radius).coerceAtMost(width - 1)
+                var ny = yMin
+                while (ny <= yMax) {
+                    val rowOff = ny * width
+                    val dy = ny - y
+                    var nx = xMin
+                    while (nx <= xMax) {
+                        if (nx != x || ny != y) {
+                            val dx = nx - x
+                            val pTap = rowOff + nx
+                            val nIdx = pTap * 3
+                            val diffL = origLab[nIdx] - centerL
+                            val wRange = exp(-diffL * diffL * invTwoSigmaLSq)
+                            val distSq = (dx * dx + dy * dy).toFloat()
+                            val wSpatial = 1f / (1f + 0.35f * distSq)
+                            val w = wSpatial * wRange * flatness[pTap]
+                            sumL += coloredLab[nIdx] * w
+                            sumA += coloredLab[nIdx + 1] * w
+                            sumB += coloredLab[nIdx + 2] * w
+                            sumW += w
+                        }
+                        nx++
+                    }
+                    ny++
+                }
+                val invW = 1f / sumW.coerceAtLeast(1e-4f)
+                out[cIdx] = sumL * invW
+                out[cIdx + 1] = sumA * invW
+                out[cIdx + 2] = sumB * invW
+            }
+        }
+        return out
     }
 
     /** Mirrors AGSL/prototype smoothstep: clamped Hermite ramp between the ink-protection edges. */

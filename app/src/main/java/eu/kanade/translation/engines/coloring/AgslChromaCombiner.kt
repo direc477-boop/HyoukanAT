@@ -112,8 +112,8 @@ internal object AgslChromaCombiner {
         $AGSL_HELPERS
         half4 main(float2 coord) {
             float3 orig = uOrig.eval(coord).rgb;
-            float3 col = uColor.eval(coord * (uWorkSize / uOrigSize)).rgb;
             float gray = dot(orig, float3(0.299, 0.587, 0.114));
+            float3 col = guidedSampleColor(coord, gray);
             float inkProtection = 1.0 - smoothstep(0.12, 0.45, gray);
             float shadingWeight = uShadingStrength * (1.0 - inkProtection);
             float2 uv = coord / max(uOrigSize, float2(1.0));
@@ -131,6 +131,53 @@ internal object AgslChromaCombiner {
     """.trimIndent()
 
     private const val AGSL_HELPERS = """
+float origGrayAt(float2 oc) {
+    float2 clamped = clamp(oc, float2(0.5), max(uOrigSize - float2(0.5), float2(0.5)));
+    return dot(uOrig.eval(clamped).rgb, float3(0.299, 0.587, 0.114));
+}
+float3 guidedSampleColor(float2 coord, float centerGray) {
+    float2 workToOrig = uOrigSize / max(uWorkSize, float2(1.0));
+    float2 workCoord = coord * (uWorkSize / max(uOrigSize, float2(1.0)));
+    float2 minWork = float2(0.5);
+    float2 maxWork = max(uWorkSize - float2(0.5), float2(0.5));
+    float2 wc0 = clamp(workCoord, minWork, maxWork);
+    float3 centerCol = uColor.eval(wc0).rgb;
+
+    // Downweight edge-straddling work texels so pixels 1-3 px from an ink stroke
+    // pull clean uncontaminated chroma from flat interior neighbors.
+    float stepOrigX = max(workToOrig.x * 0.5, 1.0);
+    float stepOrigY = max(workToOrig.y * 0.5, 1.0);
+    float gx0 = origGrayAt(coord + float2(stepOrigX, 0.0)) - origGrayAt(coord - float2(stepOrigX, 0.0));
+    float gy0 = origGrayAt(coord + float2(0.0, stepOrigY)) - origGrayAt(coord - float2(0.0, stepOrigY));
+    float centerGradSq = gx0 * gx0 + gy0 * gy0;
+    float centerW = 0.12 + 0.88 * exp(-centerGradSq * 18.0);
+
+    const float invTwoSigmaSq = 38.0;
+    const float stepWork = 0.95;
+
+    float3 sumCol = centerCol * centerW;
+    float sumW = centerW;
+
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            if (dx == 0 && dy == 0) continue;
+            float2 offset = float2(float(dx), float(dy)) * stepWork;
+            float2 wc = clamp(workCoord + offset, minWork, maxWork);
+            float2 oc = wc * workToOrig;
+            float tapGray = origGrayAt(oc);
+            float diff = tapGray - centerGray;
+            float wRange = exp(-diff * diff * invTwoSigmaSq);
+            float tgx = origGrayAt(oc + float2(stepOrigX, 0.0)) - origGrayAt(oc - float2(stepOrigX, 0.0));
+            float tgy = origGrayAt(oc + float2(0.0, stepOrigY)) - origGrayAt(oc - float2(0.0, stepOrigY));
+            float wFlat = 0.15 + 0.85 * exp(-(tgx * tgx + tgy * tgy) * 18.0);
+            float wSpatial = (dx == 0 || dy == 0) ? 0.68 : 0.46;
+            float w = wSpatial * wRange * wFlat;
+            sumCol += uColor.eval(wc).rgb * w;
+            sumW += w;
+        }
+    }
+    return sumCol / max(sumW, 1e-4);
+}
 float3x3 srgbToXyz() {
     return float3x3(0.412453, 0.357580, 0.180423,
                     0.212671, 0.715160, 0.072169,

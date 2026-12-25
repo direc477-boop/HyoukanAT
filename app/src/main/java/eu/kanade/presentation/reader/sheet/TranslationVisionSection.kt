@@ -134,6 +134,7 @@ internal fun TranslationColorizationSection(
     onColorizationWarmthChange: (Float) -> Unit = {},
     onColorizationSkipAlreadyColoredChange: (Boolean) -> Unit = {},
     onColorizationProtectPaperMarginsChange: (Boolean) -> Unit = {},
+    onPreferFfdnetDenoisingChange: (Boolean) -> Unit = {},
     onUpscalingEnabledChange: (Boolean) -> Unit,
     onUpscalingModelChange: (UpscalingModel) -> Unit = {},
     onColorizeChapterClick: () -> Unit,
@@ -242,6 +243,14 @@ internal fun TranslationColorizationSection(
                     checked = state.colorizationProtectPaperMargins,
                     onCheckedChange = onColorizationProtectPaperMarginsChange,
                 )
+
+                SwitchCard(
+                    icon = Icons.Outlined.AutoAwesome,
+                    title = "FFDNet pre-denoising (tramas)",
+                    subtitle = "Limpia tramas Moiré antes de colorear (NPU / GPU / CPU)",
+                    checked = state.preferFfdnetDenoising,
+                    onCheckedChange = onPreferFfdnetDenoisingChange,
+                )
             }
         }
 
@@ -311,6 +320,7 @@ internal fun TranslationVisionSection(
     onColorizationWarmthChange: (Float) -> Unit = {},
     onColorizationSkipAlreadyColoredChange: (Boolean) -> Unit = {},
     onColorizationProtectPaperMarginsChange: (Boolean) -> Unit = {},
+    onPreferFfdnetDenoisingChange: (Boolean) -> Unit = {},
     onUpscalingEnabledChange: (Boolean) -> Unit,
     onUpscalingModelChange: (UpscalingModel) -> Unit = {},
     onColorizeChapterClick: () -> Unit,
@@ -331,6 +341,7 @@ internal fun TranslationVisionSection(
         onColorizationWarmthChange = onColorizationWarmthChange,
         onColorizationSkipAlreadyColoredChange = onColorizationSkipAlreadyColoredChange,
         onColorizationProtectPaperMarginsChange = onColorizationProtectPaperMarginsChange,
+        onPreferFfdnetDenoisingChange = onPreferFfdnetDenoisingChange,
         onUpscalingEnabledChange = onUpscalingEnabledChange,
         onUpscalingModelChange = onUpscalingModelChange,
         onColorizeChapterClick = onColorizeChapterClick,

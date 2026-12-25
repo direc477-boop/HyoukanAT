@@ -18,6 +18,43 @@ internal object MangaColorizationPreprocessor {
     @Keep
     class GrayPlane(val plane: FloatArray, val score: Float, val smoothingApplied: Boolean)
 
+    /** Full-resolution [source] aspect-true content dims [workWidth]x[workHeight] -> gray plane (FFDNet or gated bilateral). */
+    fun preprocessWorkGray(
+        source: Bitmap,
+        workWidth: Int,
+        workHeight: Int,
+        useFfdnet: Boolean,
+        ffdnetEngine: FfdnetDenoiserEngine?,
+        logPrefix: String,
+    ): GrayPlane {
+        if (useFfdnet) {
+            return runCatching {
+                val engine = checkNotNull(ffdnetEngine) {
+                    "FFDNet denoising enabled but FfdnetDenoiserEngine is null"
+                }
+                check(engine.isAvailable()) {
+                    "FFDNet denoising unavailable: ${engine.initializationError() ?: "unknown"}"
+                }
+                val res = ffdnetGrayPlane(source, workWidth, workHeight, engine)
+                logcat(LogPriority.INFO) {
+                    "$logPrefix FFDNetSmooth native=${source.width}x${source.height} work=${workWidth}x$workHeight"
+                }
+                res
+            }.getOrElse { failure ->
+                if (failure.isFatal()) throw failure
+                logcat(LogPriority.WARN, failure) {
+                    "$logPrefix FFDNet stage failed; degrading to gated bilateral downsample"
+                }
+                grayPlane(source, workWidth, workHeight)
+            }
+        }
+        val res = grayPlane(source, workWidth, workHeight)
+        logcat(LogPriority.INFO) {
+            "$logPrefix ScreentoneSmooth score=${res.score} smoothed=${res.smoothingApplied}"
+        }
+        return res
+    }
+
     /** Full-resolution [source] aspect-true content dims [workWidth]x[workHeight] -> gray plane. */
     fun grayPlane(source: Bitmap, workWidth: Int, workHeight: Int): GrayPlane {
         require(workWidth > 0 && workHeight > 0) { "invalid work dimensions" }
@@ -75,12 +112,20 @@ internal object MangaColorizationPreprocessor {
         return gray
     }
 
-    /** Packs the content gray plane into the 5-ch NCHW input: ch0 luma over paper-white pad, ch1-4 zero. */
+    /** Packs the content gray plane into the 5-ch NCHW input: ch0 luma over paper-white pad, ch1-4 hints/zero. */
     fun grayNchwFromGrayPlane(
         gray: FloatArray,
         content: MangaColorizationLetterbox,
         targetWidth: Int,
         targetHeight: Int,
+    ): FloatArray = grayNchwFromGrayPlane(gray, content, targetWidth, targetHeight, emptyList())
+
+    fun grayNchwFromGrayPlane(
+        gray: FloatArray,
+        content: MangaColorizationLetterbox,
+        targetWidth: Int,
+        targetHeight: Int,
+        hints: List<ChapterColorPaletteHints.HintPatch>,
     ): FloatArray {
         require(gray.size == content.width * content.height) { "gray plane does not match content rect" }
         val packed = FloatArray(targetWidth * targetHeight) { 1f }
@@ -89,8 +134,106 @@ internal object MangaColorizationPreprocessor {
             System.arraycopy(gray, y * content.width, packed, outputRow, content.width)
         }
         val planeSize = targetWidth * targetHeight
-        return FloatArray(MCV2_CHANNELS * planeSize).also {
+        val out = FloatArray(MCV2_CHANNELS * planeSize).also {
             System.arraycopy(packed, 0, it, 0, planeSize)
+        }
+        if (hints.isNotEmpty()) {
+            applyHintsNchw(out, planeSize, targetWidth, targetHeight, content.left, content.top, hints)
+        }
+        return out
+    }
+
+    /** Packs un-letterboxed dynamic ONNX [workWidth]x[workHeight] gray plane + optional hints into [1, 5, H, W] NCHW. */
+    fun packDirectNchwWithHints(
+        gray: FloatArray,
+        workWidth: Int,
+        workHeight: Int,
+        hints: List<ChapterColorPaletteHints.HintPatch> = emptyList(),
+    ): FloatArray {
+        val planeSize = workWidth * workHeight
+        require(gray.size == planeSize) { "gray plane size mismatch" }
+        val out = FloatArray(MCV2_CHANNELS * planeSize)
+        System.arraycopy(gray, 0, out, 0, planeSize)
+        if (hints.isNotEmpty()) {
+            applyHintsNchw(out, planeSize, workWidth, workHeight, 0, 0, hints)
+        }
+        return out
+    }
+
+    /**
+     * Packs the content gray plane + optional sparse color hints directly into native NHWC
+     * `[1, targetHeight, targetWidth, 5]` (`ch0` luma over paper-white `1f` pad, `ch1..3` hint RGB, `ch4` mask).
+     * Eliminates the input `TRANSPOSE` node on LiteRT NPU, GPU Delegate, and XNNPACK CPU.
+     */
+    fun grayNhwcFromGrayPlane(
+        gray: FloatArray,
+        content: MangaColorizationLetterbox,
+        targetWidth: Int,
+        targetHeight: Int,
+        hints: List<ChapterColorPaletteHints.HintPatch> = emptyList(),
+    ): FloatArray {
+        require(gray.size == content.width * content.height) { "gray plane does not match content rect" }
+        val totalPixels = targetWidth * targetHeight
+        val out = FloatArray(totalPixels * MCV2_CHANNELS)
+        for (p in 0 until totalPixels) {
+            out[p * MCV2_CHANNELS] = 1f
+        }
+        for (y in 0 until content.height) {
+            val srcRow = y * content.width
+            val dstRow = (y + content.top) * targetWidth + content.left
+            for (x in 0 until content.width) {
+                out[(dstRow + x) * MCV2_CHANNELS] = gray[srcRow + x]
+            }
+        }
+        for (hint in hints) {
+            for (dy in 0 until hint.size) {
+                val ty = content.top + hint.y + dy
+                if (ty !in 0 until targetHeight) continue
+                for (dx in 0 until hint.size) {
+                    val tx = content.left + hint.x + dx
+                    if (tx !in 0 until targetWidth) continue
+                    val base = (ty * targetWidth + tx) * MCV2_CHANNELS
+                    out[base + 1] = hint.r.coerceIn(0f, 1f)
+                    out[base + 2] = hint.g.coerceIn(0f, 1f)
+                    out[base + 3] = hint.b.coerceIn(0f, 1f)
+                    out[base + 4] = 1f
+                }
+            }
+        }
+        return out
+    }
+
+    private fun applyHintsNchw(
+        out: FloatArray,
+        planeSize: Int,
+        targetWidth: Int,
+        targetHeight: Int,
+        offsetX: Int,
+        offsetY: Int,
+        hints: List<ChapterColorPaletteHints.HintPatch>,
+    ) {
+        val ch1 = planeSize
+        val ch2 = planeSize * 2
+        val ch3 = planeSize * 3
+        val ch4 = planeSize * 4
+        for (hint in hints) {
+            val r = hint.r.coerceIn(0f, 1f)
+            val g = hint.g.coerceIn(0f, 1f)
+            val b = hint.b.coerceIn(0f, 1f)
+            for (dy in 0 until hint.size) {
+                val ty = offsetY + hint.y + dy
+                if (ty !in 0 until targetHeight) continue
+                val row = ty * targetWidth
+                for (dx in 0 until hint.size) {
+                    val tx = offsetX + hint.x + dx
+                    if (tx !in 0 until targetWidth) continue
+                    val idx = row + tx
+                    out[ch1 + idx] = r
+                    out[ch2 + idx] = g
+                    out[ch3 + idx] = b
+                    out[ch4 + idx] = 1f
+                }
+            }
         }
     }
 

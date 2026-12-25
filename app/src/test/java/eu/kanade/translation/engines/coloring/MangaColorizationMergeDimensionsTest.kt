@@ -30,4 +30,20 @@ class MangaColorizationMergeDimensionsTest {
         assertThrows<IllegalArgumentException> { MangaColorizationImageProcessing.mergeDimensions(0, 100) }
         assertThrows<IllegalArgumentException> { MangaColorizationImageProcessing.mergeDimensions(100, -1) }
     }
+
+    @Test
+    fun `agsl merge dimensions preserve native sharpness up to 8 MP and scale smoothly above`() {
+        MangaColorizationImageProcessing.agslMergeDimensions(1600, 2400) shouldBe (1600 to 2400)
+        MangaColorizationImageProcessing.agslMergeDimensions(3000, 1500) shouldBe (3000 to 1500)
+        val capped = MangaColorizationImageProcessing.agslMergeDimensions(4000, 3000)
+        (capped.first.toLong() * capped.second.toLong() <= MangaColorizationImageProcessing.MAX_AGSL_MERGE_PIXELS + 8_000L) shouldBe true
+    }
+
+    @Test
+    fun `wide spread tiling predicate triggers only on genuine double-page spreads`() {
+        MangaColorizationImageProcessing.shouldTileWideSpread(3000, 1500) shouldBe true
+        MangaColorizationImageProcessing.shouldTileWideSpread(2770, 1500) shouldBe true
+        MangaColorizationImageProcessing.shouldTileWideSpread(1125, 1500) shouldBe false
+        MangaColorizationImageProcessing.shouldTileWideSpread(1125, 100) shouldBe false
+    }
 }

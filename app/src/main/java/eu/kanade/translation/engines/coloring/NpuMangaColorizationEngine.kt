@@ -12,6 +12,7 @@ import com.google.ai.edge.litert.TensorBuffer
 import com.google.ai.edge.litert.TensorType
 import eu.kanade.translation.engines.runtime.onnx.DeviceCapability
 import logcat.LogPriority
+import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.translation.TranslationPreferences
 import java.io.File
@@ -36,15 +37,20 @@ internal class NpuMangaColorizationEngine(
     ) : this(
         deps = Dependencies.from(context),
         ffdnetEngine = ffdnetEngine ?: FfdnetDenoiserEngine(context),
-        preferFfdnetDenoising = { preferences?.preferFfdnetDenoising()?.get() == true },
+        preferFfdnetDenoising = {
+            ((preferences?.preferFfdnetDenoising() as? Preference<*>)?.get() as? Boolean) == true
+        },
         postParamsProvider = {
             if (preferences == null) {
                 ColorizationPostParams()
             } else {
+                val sat = ((preferences.colorizationSaturation() as? Preference<*>)?.get() as? Float) ?: 1.0f
+                val warmth = ((preferences.colorizationWarmth() as? Preference<*>)?.get() as? Float) ?: 0.0f
+                val protect = ((preferences.colorizationProtectPaperMargins() as? Preference<*>)?.get() as? Boolean) ?: true
                 ColorizationPostParams(
-                    saturation = preferences.colorizationSaturation().get().coerceIn(0.5f, 1.5f),
-                    warmth = preferences.colorizationWarmth().get().coerceIn(-0.5f, 0.5f),
-                    protectPaperMargins = preferences.colorizationProtectPaperMargins().get(),
+                    saturation = sat.coerceIn(0.5f, 1.5f),
+                    warmth = warmth.coerceIn(-0.5f, 0.5f),
+                    protectPaperMargins = protect,
                 )
             }
         },
@@ -62,6 +68,7 @@ internal class NpuMangaColorizationEngine(
     private var initialized = false
     private var initFailure: String? = null
     private var stamp: String? = null
+    private val paletteHints = ChapterColorPaletteHints()
 
     @Synchronized
     override fun isAvailable(): Boolean {
@@ -79,7 +86,7 @@ internal class NpuMangaColorizationEngine(
             session = Session(runtime, artifact.sha256)
             stamp = "${STAMP_PREFIX}_${artifact.sha256}"
             logcat(LogPriority.INFO) {
-                "[Mcv2NpuColor] NPU ready (W8A8 ${INPUT_HEIGHT}x${INPUT_WIDTH} apply_plugin, sha256=${artifact.sha256})"
+                "[Mcv2NpuColor] NPU ready (W8A16 ${INPUT_HEIGHT}x${INPUT_WIDTH} apply_plugin, sha256=${artifact.sha256})"
             }
             true
         } catch (failure: Throwable) {
@@ -98,7 +105,7 @@ internal class NpuMangaColorizationEngine(
     @Synchronized
     override fun currentStamp(): String? {
         val base = stamp ?: return null
-        val ffdnetActive = preferFfdnetDenoising() && ffdnetEngine?.isAvailable() == true
+        val ffdnetActive = preferFfdnetDenoising() && (ffdnetEngine == null || ffdnetEngine.isAvailable())
         return base + if (ffdnetActive) {
             MangaColorizationPreprocessor.STAMP_FFDNET_SUFFIX
         } else {
@@ -116,6 +123,11 @@ internal class NpuMangaColorizationEngine(
         }
         if (source.height > source.width * 2 && source.width >= MINIMUM_CONTENT_DIMENSION) {
             return MangaColorizationImageProcessing.colorizeTallStripTiled(source) { tile ->
+                colorizeSingleFrame(tile)
+            }
+        }
+        if (MangaColorizationImageProcessing.shouldTileWideSpread(source.width, source.height, MINIMUM_CONTENT_DIMENSION)) {
+            return MangaColorizationImageProcessing.colorizeWideSpreadTiled(source) { tile ->
                 colorizeSingleFrame(tile)
             }
         }
@@ -158,45 +170,21 @@ internal class NpuMangaColorizationEngine(
         }
         // Quality-only preprocessing on the aspect-preserved content rect; padding
         // is applied strictly after, and stage failures degrade to the plain downsample.
-        val useFfdnet = preferFfdnetDenoising()
-        val preprocessed = if (useFfdnet) {
-            runCatching {
-                val engine = checkNotNull(ffdnetEngine) {
-                    "FFDNet denoising enabled but FfdnetDenoiserEngine is null"
-                }
-                check(engine.isAvailable()) {
-                    "FFDNet denoising unavailable: ${engine.initializationError() ?: "unknown"}"
-                }
-                val res = MangaColorizationPreprocessor.ffdnetGrayPlane(
-                    source,
-                    letterbox.width,
-                    letterbox.height,
-                    engine,
-                )
-                logcat(LogPriority.INFO) {
-                    "[Mcv2NpuColor] FFDNetSmooth native=${source.width}x${source.height} work=${letterbox.width}x${letterbox.height}"
-                }
-                res
-            }.getOrElse { failure ->
-                if (failure.isFatal()) throw failure
-                logcat(LogPriority.WARN, failure) {
-                    "[Mcv2NpuColor] FFDNet stage failed; degrading to plain downsample"
-                }
-                MangaColorizationPreprocessor.grayPlane(source, letterbox.width, letterbox.height)
-            }
-        } else {
-            val res = MangaColorizationPreprocessor.grayPlane(source, letterbox.width, letterbox.height)
-            logcat(LogPriority.INFO) {
-                "[Mcv2NpuColor] ScreentoneSmooth score=" + res.score +
-                    " smoothed=" + res.smoothingApplied
-            }
-            res
-        }
-        val input = MangaColorizationPreprocessor.grayNchwFromGrayPlane(
-            preprocessed.plane,
-            letterbox,
-            INPUT_WIDTH,
-            INPUT_HEIGHT,
+        val preprocessed = MangaColorizationPreprocessor.preprocessWorkGray(
+            source = source,
+            workWidth = letterbox.width,
+            workHeight = letterbox.height,
+            useFfdnet = preferFfdnetDenoising(),
+            ffdnetEngine = ffdnetEngine,
+            logPrefix = "[Mcv2NpuColor]",
+        )
+        val hints = paletteHints.selectSparseHints(preprocessed.plane, letterbox.width, letterbox.height)
+        val input = MangaColorizationPreprocessor.grayNhwcFromGrayPlane(
+            gray = preprocessed.plane,
+            content = letterbox,
+            targetWidth = INPUT_WIDTH,
+            targetHeight = INPUT_HEIGHT,
+            hints = hints,
         )
         val output = active.runtime.run(input)
         val expectedOutputCount = OUTPUT_FLOAT_COUNT
@@ -206,8 +194,16 @@ internal class NpuMangaColorizationEngine(
         check(output.all { it.isFinite() }) { "MCV2 NPU returned non-finite values" }
         check(output.any { it != 0f }) { "MCV2 NPU returned an all-zero image" }
 
+        val cropped = MangaColorizationImageProcessing.cropRgb01Letterbox(output, letterbox, INPUT_WIDTH, INPUT_HEIGHT)
+        paletteHints.recordPagePalette(
+            grayPlane = preprocessed.plane,
+            coloredRgb01 = cropped,
+            width = letterbox.width,
+            height = letterbox.height,
+            interleavedRgb = true,
+        )
         val coloredWork = MangaColorizationImageProcessing.interleavedRgb01ToBitmap(
-            MangaColorizationImageProcessing.cropRgb01Letterbox(output, letterbox, INPUT_WIDTH, INPUT_HEIGHT),
+            cropped,
             letterbox.width,
             letterbox.height,
         )
@@ -221,6 +217,7 @@ internal class NpuMangaColorizationEngine(
     @Synchronized
     override fun close() {
         closeRuntime()
+        paletteHints.reset()
         initialized = false
     }
 
@@ -403,17 +400,17 @@ internal class NpuMangaColorizationEngine(
     }
 
     internal companion object {
-        const val MODEL_ASSET = "models/coloring/manga_colorize_litert_npu_w8a8.tflite"
+        const val MODEL_ASSET = "models/coloring/manga_colorize_litert_npu_w8a16.tflite"
         const val MODEL_CACHE_DIR = "tachiyomi-models/coloring"
-        const val MODEL_CACHE_PREFERENCES = "mcv2_npu_model_cache"
-        const val MODEL_FILE_NAME = "manga_colorize_litert_npu_w8a8.tflite"
+        const val MODEL_CACHE_PREFERENCES = "mcv2_npu_w8a16_model_cache"
+        const val MODEL_FILE_NAME = "manga_colorize_litert_npu_w8a16.tflite"
         const val KEY_APP_UPDATE_TIME = "app_update_time_"
         const val KEY_EXTRACTED_SIZE = "extracted_size_"
         const val KEY_SHA256 = "sha256_"
 
-        const val EXPECTED_ARTIFACT_SHA256 = "449d05686c82cfed54fc7254f31b93dac26031eb9a6a197c78178da16c47f7b8"
+        const val EXPECTED_ARTIFACT_SHA256 = "073c03623d9c32995cbc1b42ca1473debf9f204a7f6e3fc095be76e9921a8a58"
 
-        const val STAMP_PREFIX = "MC_V2_LITERT_NPU_W8A8_768x512"
+        const val STAMP_PREFIX = "MC_V2_LITERT_NPU_W8A16_768x512"
 
         const val SIGNATURE = "serving_default"
         const val INPUT_NAME = "input"

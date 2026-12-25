@@ -65,9 +65,10 @@ internal fun neuralInpaintOptions(): List<SelectorOption<NeuralInpaintModel>> = 
 
 /** Selectable colorization models — single source shared by reader sheet and settings screens. */
 internal val colorizationModelValues: List<ColorizationModel> = listOf(
-    ColorizationModel.MANGA_COLORIZATION_V2_ONNX_CPU,
-    ColorizationModel.MANGA_COLORIZATION_V2_LITERT_INT8,
     ColorizationModel.MANGA_COLORIZATION_V2_NPU_W8A8,
+    ColorizationModel.MANGA_COLORIZATION_V2_LITERT_GPU_FP16,
+    ColorizationModel.MANGA_COLORIZATION_V2_LITERT_INT8,
+    ColorizationModel.MANGA_COLORIZATION_V2_ONNX_CPU,
 )
 
 @Composable
@@ -76,18 +77,23 @@ internal fun colorizationModelOptions(): List<SelectorOption<ColorizationModel>>
         when (value) {
             ColorizationModel.MANGA_COLORIZATION_V2_ONNX_CPU -> SelectorOption(
                 value = value,
-                label = "MCV2 Original (ONNX INT8)",
-                subtitle = "Resolución dinámica · Alta fidelidad (Por defecto)",
+                label = "MCV2 Original (ONNX CPU)",
+                subtitle = "Resolución dinámica · Pesos W8 + Activaciones FP32",
             )
             ColorizationModel.MANGA_COLORIZATION_V2_LITERT_INT8 -> SelectorOption(
                 value = value,
-                label = "MCV2 LiteRT HQ",
-                subtitle = "512×768 Alta Fidelidad (Rápido CPU)",
+                label = "MCV2 LiteRT CPU HQ",
+                subtitle = "512×768 XNNPACK W8 + FP32 (~41 dB · Rápido y bajo consumo RAM)",
+            )
+            ColorizationModel.MANGA_COLORIZATION_V2_LITERT_GPU_FP16 -> SelectorOption(
+                value = value,
+                label = "MCV2 LiteRT GPU (FP16 Ultra)",
+                subtitle = "512×768 GPU OpenCL/GLES FP16 (>50 dB máxima fidelidad · Fallback CPU)",
             )
             ColorizationModel.MANGA_COLORIZATION_V2_NPU_W8A8 -> SelectorOption(
                 value = value,
-                label = "MCV2 LiteRT NPU",
-                subtitle = "512×768 Ultra Rápido (Snapdragon / MediaTek NPU · Fallback CPU)",
+                label = "MCV2 LiteRT NPU (W8A16 HQ)",
+                subtitle = "512×768 Activaciones 16-bit (Snapdragon / MediaTek NPU · Fallback GPU/CPU)",
             )
         }
     }

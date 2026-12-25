@@ -309,6 +309,27 @@ internal class EngineLane(
         val autoDetectScript: Boolean = true,
     )
 
+    private fun prefString(fallback: String = "", block: () -> String): String =
+        try {
+            (block() as Any?) as? String ?: fallback
+        } catch (_: ClassCastException) {
+            fallback
+        }
+
+    private fun prefBoolean(fallback: Boolean, block: () -> Boolean): Boolean =
+        try {
+            (block() as Any?) as? Boolean ?: fallback
+        } catch (_: ClassCastException) {
+            fallback
+        }
+
+    private inline fun <reified E : Enum<E>> prefEnum(fallback: E, block: () -> E): E =
+        try {
+            (block() as Any?) as? E ?: fallback
+        } catch (_: ClassCastException) {
+            fallback
+        }
+
     /**
      * Reads every engine-selection preference live and folds it into an
      * [EngineSignature]. Called at the top of each translate path so the rebuild
@@ -319,23 +340,33 @@ internal class EngineLane(
         fromLang: TextRecognizerLanguage,
         toLang: TextTranslatorLanguage,
     ): EngineSignature {
-        val aiEngine = translationPreferences.translationAiEngine().get()
+        val aiEngine = prefEnum(tachiyomi.domain.translation.AiEngine.entries.first()) {
+            translationPreferences.translationAiEngine().get()
+        }
         return EngineSignature(
-            category = translationPreferences.translationEngineCategory().get(),
-            standardEngine = translationPreferences.translationStandardEngine().get(),
+            category = prefEnum(tachiyomi.domain.translation.TranslationEngineCategory.entries.first()) {
+                translationPreferences.translationEngineCategory().get()
+            },
+            standardEngine = prefEnum(tachiyomi.domain.translation.StandardEngine.entries.first()) {
+                translationPreferences.translationStandardEngine().get()
+            },
             aiEngine = aiEngine,
-            apiKeyHash = ShortHash.hash(translationPreferences.translationAiApiKey(aiEngine).get()),
-            baseUrl = translationPreferences.translationAiBaseUrlLmStudio().get(),
-            modelName = translationPreferences.translationAiModel(aiEngine).get(),
-            temperature = translationPreferences.translationAiTemperature().get(),
-            maxTokens = translationPreferences.translationAiOutputTokens().get(),
-            readingOrder = translationPreferences.translationReadingOrder().get(),
+            apiKeyHash = ShortHash.hash(prefString { translationPreferences.translationAiApiKey(aiEngine).get() }),
+            baseUrl = prefString { translationPreferences.translationAiBaseUrlLmStudio().get() },
+            modelName = prefString { translationPreferences.translationAiModel(aiEngine).get() },
+            temperature = prefString { translationPreferences.translationAiTemperature().get() },
+            maxTokens = prefString { translationPreferences.translationAiOutputTokens().get() },
+            readingOrder = prefEnum(tachiyomi.domain.translation.TranslationReadingOrder.AUTO) {
+                translationPreferences.translationReadingOrder().get()
+            },
             fromLang = fromLang,
             toLang = toLang,
-            deeplApiKeyHash = ShortHash.hash(translationPreferences.translationDeeplApiKey().get()),
-            geminiThinkingMode = translationPreferences.translationGeminiThinkingMode().get(),
-            glossaryHash = ShortHash.hash(translationPreferences.translationGlossary().get()),
-            autoDetectScript = translationPreferences.translationAutoDetectScript().get(),
+            deeplApiKeyHash = ShortHash.hash(prefString { translationPreferences.translationDeeplApiKey().get() }),
+            geminiThinkingMode = prefEnum(tachiyomi.domain.translation.GeminiThinkingMode.DISABLED) {
+                translationPreferences.translationGeminiThinkingMode().get()
+            },
+            glossaryHash = ShortHash.hash(prefString { translationPreferences.translationGlossary().get() }),
+            autoDetectScript = prefBoolean(true) { translationPreferences.translationAutoDetectScript().get() },
         )
     }
 

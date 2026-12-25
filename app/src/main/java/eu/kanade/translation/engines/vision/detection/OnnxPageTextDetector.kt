@@ -360,8 +360,16 @@ class OnnxPageTextDetector {
 
         val removed = mutableSetOf<Detection>()
         for (label in labels) {
-            val indexed = detections
-                .mapIndexedNotNull { idx, det -> if (det.label == label) idx to det else null }
+            val sameLabel = detections.filter { it.label == label }
+            if (sameLabel.size >= 3) {
+                val containerIndices = BoxGeometry.findMultiChildContainerIndices(sameLabel.map { it.bbox })
+                for (idx in containerIndices) {
+                    removed.add(sameLabel[idx])
+                }
+            }
+            val indexed = sameLabel
+                .filter { it !in removed }
+                .mapIndexed { idx, det -> idx to det }
                 .sortedByDescending { it.second.score }
             val keep = mutableListOf<Detection>()
             for ((_, det) in indexed) {

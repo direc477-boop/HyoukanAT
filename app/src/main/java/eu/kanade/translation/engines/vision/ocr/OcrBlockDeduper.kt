@@ -25,9 +25,22 @@ object OcrBlockDeduper {
      */
     fun dedupeGeometricOverlaps(blocks: List<TranslationBlock>): List<TranslationBlock> {
         if (blocks.size < 2) return blocks.toList()
+        val validIndexed = blocks.mapIndexedNotNull { idx, b ->
+            val box = b.toIntBox()
+            if (box != null && box.isValid()) idx to box else null
+        }
+        val multiChildBlockSet = if (validIndexed.size >= 3) {
+            val containerLocalIndices = BoxGeometry.findMultiChildContainerIndices(validIndexed.map { it.second })
+            containerLocalIndices.mapTo(HashSet()) { blocks[validIndexed[it].first] }
+        } else {
+            emptySet()
+        }
+        val eligible = if (multiChildBlockSet.isEmpty()) blocks else blocks.filterNot { it in multiChildBlockSet }
+        if (eligible.size < 2) return eligible.toList()
+
         // Highest score first wins overlaps; stable sort keeps reading order on ties.
-        val ordered = blocks.sortedByDescending { it.score }
-        val kept = ArrayList<TranslationBlock>(blocks.size)
+        val ordered = eligible.sortedByDescending { it.score }
+        val kept = ArrayList<TranslationBlock>(eligible.size)
         for (candidate in ordered) {
             val candidateBox = candidate.toIntBox()
             if (candidateBox == null || !candidateBox.isValid()) {
@@ -48,7 +61,7 @@ object OcrBlockDeduper {
             if (!isDuplicateOfKept) kept.add(candidate)
         }
         // Re-filter by the original order so survivors keep detector reading order.
-        return blocks.filter { it in kept }
+        return eligible.filter { it in kept }
     }
 
     /**

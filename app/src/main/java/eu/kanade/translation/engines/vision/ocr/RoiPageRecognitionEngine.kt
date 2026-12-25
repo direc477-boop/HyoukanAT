@@ -730,7 +730,17 @@ class RoiPageRecognitionEngine(
                     openRecognitionSpan = null
                     throw t
                 }
-                val detections = maybeBoostDarkPageDetections(bitmap, rawDetections, localDetector)
+                val darkBoostedBitmap = createDarkBoostedBitmap(bitmap)
+                val isDarkPage = darkBoostedBitmap != null
+                val detections = try {
+                    if (darkBoostedBitmap != null) {
+                        boostDetectionsWithBitmap(darkBoostedBitmap, rawDetections, localDetector)
+                    } else {
+                        rawDetections
+                    }
+                } catch (_: Throwable) {
+                    rawDetections
+                }
                 detectSpan.end(
                     TranslationTraceOutcome.SUCCESS,
                     items = detections.size,
@@ -796,13 +806,29 @@ class RoiPageRecognitionEngine(
                 segmentMs = (System.nanoTime() - segmentStart) / 1_000_000.0
                 val isTallStrip = WebtoonSlidingDetector.isTallImage(bitmap.width, bitmap.height)
                 val effectiveRtlPreview = resolveReadingOrderRtl()
-                val fusionPaddleLines = paddleDet?.let { det ->
-                    runCatching {
-                        WebtoonSlidingDetector.detectTextLinesSliding(bitmap) { crop ->
-                            det.detectLines(crop)
+                val fusionPaddleLines = try {
+                    paddleDet?.let { det ->
+                        val baseLines = runCatching {
+                            WebtoonSlidingDetector.detectTextLinesSliding(bitmap) { crop ->
+                                det.detectLines(crop)
+                            }
+                        }.getOrDefault(emptyList())
+                        if (darkBoostedBitmap != null) {
+                            val boostedLines = runCatching {
+                                WebtoonSlidingDetector.detectTextLinesSliding(darkBoostedBitmap) { crop ->
+                                    det.detectLines(crop, thresh = 0.18f, boxThresh = 0.30f)
+                                }
+                            }.getOrDefault(emptyList())
+                            mergePaddleTextLines(baseLines, boostedLines)
+                        } else {
+                            baseLines
                         }
-                    }.getOrDefault(emptyList())
-                }.orEmpty()
+                    }.orEmpty()
+                } finally {
+                    if (darkBoostedBitmap != null && !darkBoostedBitmap.isRecycled) {
+                        darkBoostedBitmap.recycle()
+                    }
+                }
                 val detectedPanels = if (isTallStrip) {
                     null
                 } else {
@@ -818,6 +844,7 @@ class RoiPageRecognitionEngine(
                     imgWidth = bitmap.width,
                     imgHeight = bitmap.height,
                     panels = detectedPanels.orEmpty(),
+                    isDarkPage = isDarkPage,
                 )
                 bubbles = fusedDetections.filter { it.label == 0 }
                 textDetections = fusedDetections.filter { it.label == 1 || it.label == 2 }
@@ -2113,16 +2140,12 @@ class RoiPageRecognitionEngine(
             return total > 0 && dark.toFloat() / total.toFloat() >= 0.35f
         }
 
-        internal fun maybeBoostDarkPageDetections(
-            bitmap: Bitmap,
-            baseDetections: List<Detection>,
-            detector: OnnxPageTextDetector,
-        ): List<Detection> {
-            if (!isDarkDominatedBitmap(bitmap)) return baseDetections
+        internal fun createDarkBoostedBitmap(bitmap: Bitmap): Bitmap? {
+            if (!isDarkDominatedBitmap(bitmap)) return null
             val w = bitmap.width
             val h = bitmap.height
             // Guard against huge multi-megapixel tall webtoons causing OOM during boost copy.
-            if (w.toLong() * h.toLong() > 16_000_000L) return baseDetections
+            if (w <= 0 || h <= 0 || w.toLong() * h.toLong() > 16_000_000L) return null
             val pixels = IntArray(w * h)
             bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
             for (i in pixels.indices) {
@@ -2132,7 +2155,37 @@ class RoiPageRecognitionEngine(
                 val b = DARK_GAMMA_LUT[p and 0xFF]
                 pixels[i] = (p and 0xFF000000.toInt()) or (r shl 16) or (g shl 8) or b
             }
-            val boosted = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+            return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        }
+
+        internal fun mergePaddleTextLines(
+            baseLines: List<TextLine>,
+            boostedLines: List<TextLine>,
+        ): List<TextLine> {
+            if (boostedLines.isEmpty()) return baseLines
+            if (baseLines.isEmpty()) return boostedLines
+            val combined = (baseLines + boostedLines).sortedByDescending { it.meanScore }
+            val kept = ArrayList<TextLine>(combined.size)
+            for (cand in combined) {
+                val duplicate = kept.any { existing ->
+                    val iou = BoxGeometry.iou(existing.bbox, cand.bbox)
+                    val inter = BoxGeometry.intersectionArea(existing.bbox, cand.bbox)
+                    val minArea = minOf(BoxGeometry.bboxArea(existing.bbox), BoxGeometry.bboxArea(cand.bbox))
+                    val containment = if (minArea > 0) inter.toFloat() / minArea.toFloat() else 0f
+                    iou >= 0.45f || containment >= 0.72f
+                }
+                if (!duplicate) kept.add(cand)
+            }
+            return kept
+        }
+
+        internal fun boostDetectionsWithBitmap(
+            boosted: Bitmap,
+            baseDetections: List<Detection>,
+            detector: OnnxPageTextDetector,
+        ): List<Detection> {
+            val w = boosted.width
+            val h = boosted.height
             val extra = try {
                 if (WebtoonSlidingDetector.isTallImage(w, h)) {
                     WebtoonSlidingDetector.detectSliding(boosted) { detector.detect(it) }
@@ -2141,8 +2194,6 @@ class RoiPageRecognitionEngine(
                 }
             } catch (_: Throwable) {
                 emptyList()
-            } finally {
-                if (!boosted.isRecycled) boosted.recycle()
             }
             if (extra.isEmpty()) return baseDetections
             val rescued = extra.filter { cand ->
@@ -2158,6 +2209,19 @@ class RoiPageRecognitionEngine(
                 "Low-contrast dark-page boost rescued ${rescued.size} text detection(s)"
             }
             return baseDetections + rescued
+        }
+
+        internal fun maybeBoostDarkPageDetections(
+            bitmap: Bitmap,
+            baseDetections: List<Detection>,
+            detector: OnnxPageTextDetector,
+        ): List<Detection> {
+            val boosted = createDarkBoostedBitmap(bitmap) ?: return baseDetections
+            return try {
+                boostDetectionsWithBitmap(boosted, baseDetections, detector)
+            } finally {
+                if (!boosted.isRecycled) boosted.recycle()
+            }
         }
     }
 }

@@ -30,6 +30,23 @@ class PageDisplayReadinessTest {
     }
 
     @Test
+    fun `upscaled textless page exposes cleanedImageName regardless of colorization toggle`() {
+        val upscaledTextless = PageTranslation(
+            blocks = mutableListOf(),
+            cleanedImageName = "cover.cleaned.4x.jpg",
+            ocrStatus = StageStatus.READY,
+            translationStatus = StageStatus.SKIPPED,
+            inpaintStatus = StageStatus.READY,
+            inpaintRevision = PageTranslation.CURRENT_INPAINT_REVISION,
+            upscalingStatus = StageStatus.READY,
+        )
+
+        upscaledTextless.isTextlessTerminal shouldBe true
+        upscaledTextless.displayImageName(colorizationEnabled = false) shouldBe "cover.cleaned.4x.jpg"
+        upscaledTextless.displayImageName(colorizationEnabled = true) shouldBe "cover.cleaned.4x.jpg"
+    }
+
+    @Test
     fun `text-only overlay change changes fingerprint but keeps image identity`() {
         val first = readyImagePage(translation = "first").toPageView()
         val second = readyImagePage(translation = "corrected").toPageView()

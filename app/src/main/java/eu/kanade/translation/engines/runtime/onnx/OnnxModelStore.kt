@@ -149,41 +149,26 @@ class OnnxModelStore(private val context: Context) {
         val decoderStepFile = copyIfNeeded(dir, "decoder_step.onnx", "models/ocr/decoder_step.onnx")
         val vocabFile = copyIfNeeded(dir, "vocab.txt", "models/ocr/vocab.txt")
 
-        val inpaintFile = try {
-            copyIfNeeded(dir, "aot.onnx", "models/inpainting/aot.onnx")
-        } catch (_: Exception) {
-            logcat(LogPriority.WARN) { "Inpainting model not found in assets, skipping" }
-            null
-        }
+        val inpaintFile = copyOptionalIfPresent(dir, "aot.onnx", "models/inpainting/aot.onnx")
+        val inpaint512File = copyOptionalIfPresent(dir, "aot-512.onnx", "models/inpainting/aot-512.onnx")
 
-        val inpaint512File = try {
-            copyIfNeeded(dir, "aot-512.onnx", "models/inpainting/aot-512.onnx")
-        } catch (_: Exception) {
-            logcat(LogPriority.WARN) { "Fixed-512 inpainting model not found in assets, skipping" }
-            null
-        }
-
-        // Panel detector is best-effort context (mirrors inpaint copy): a missing
-        // asset or failed copy leaves it null so panel assignment is skipped, not crashed.
-        val panelDetectorFile = try {
-            copyIfNeeded(dir, "panel_detector.onnx", "models/detection/manga_panel_detector_int8.onnx")
-        } catch (_: Exception) {
-            logcat(LogPriority.WARN) { "Panel detector model not found in assets, skipping" }
-            null
-        }
-
-        val bubbleSegmenterFile = try {
-            copyIfNeeded(dir, "bubble_segmenter.onnx", "models/segmentation/manga109_bubble_int8.onnx")
-        } catch (_: Exception) {
-            logcat(LogPriority.WARN) { "Bubble segmenter model not found in assets, skipping" }
-            null
-        }
-
-        val detectorHtpQdqFile = try {
-            copyIfNeeded(dir, "detector_htp_qdq.onnx", "models/detection/detector_htp_qdq.onnx")
-        } catch (_: Exception) {
-            null
-        }
+        // Panel detector and bubble segmenter are optional context models: a missing
+        // asset leaves them null without emitting spurious ERROR stack traces.
+        val panelDetectorFile = copyOptionalIfPresent(
+            dir,
+            "panel_detector.onnx",
+            "models/detection/manga_panel_detector_int8.onnx",
+        )
+        val bubbleSegmenterFile = copyOptionalIfPresent(
+            dir,
+            "bubble_segmenter.onnx",
+            "models/segmentation/manga109_bubble_int8.onnx",
+        )
+        val detectorHtpQdqFile = copyOptionalIfPresent(
+            dir,
+            "detector_htp_qdq.onnx",
+            "models/detection/detector_htp_qdq.onnx",
+        )
 
         return ModelPaths(
             detectorModel = detectorFile,
@@ -464,12 +449,8 @@ class OnnxModelStore(private val context: Context) {
     /** Per-file optional: a missing asset leaves that engine on its ONNX path. */
     fun ensureLiteRtVision(): LiteRtVisionPaths {
         val dir = File(modelsDir, "litert-vision").also { if (!it.exists()) it.mkdirs() }
-        fun copy(assetPath: String): File? = try {
-            copyIfNeeded(dir, assetPath.substringAfterLast('/'), assetPath)
-        } catch (_: Exception) {
-            logcat(LogPriority.INFO) { "LiteRT vision asset $assetPath not bundled; ONNX stays authoritative" }
-            null
-        }
+        fun copy(assetPath: String): File? =
+            copyOptionalIfPresent(dir, assetPath.substringAfterLast('/'), assetPath)
         return LiteRtVisionPaths(
             pageTextDetector = copy("models/detection/litert/detector_v4_s_fp32.tflite"),
             panelDetector = copy("models/detection/litert/panel_detector_fp16.tflite")
@@ -518,6 +499,25 @@ class OnnxModelStore(private val context: Context) {
             encoderVocab = File(dir, "enc-vocab.tsv"),
             spmPieces = File(dir, "spm-pieces.txt"),
         )
+    }
+
+    private fun isAssetPresent(assetPath: String): Boolean = try {
+        context.assets.open(assetPath).use { }
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun copyOptionalIfPresent(dir: File, name: String, assetPath: String): File? {
+        val dest = File(dir, name)
+        if (!dest.exists() && !isAssetPresent(assetPath)) {
+            return null
+        }
+        return try {
+            copyIfNeeded(dir, name, assetPath)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun copyIfNeeded(dir: File, name: String, assetPath: String): File {

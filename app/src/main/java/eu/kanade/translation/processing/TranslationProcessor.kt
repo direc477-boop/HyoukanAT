@@ -253,6 +253,10 @@ internal class TranslationProcessor(
                 return PageColorizeOutcome.DECODE_FAILED
             }
             try {
+                val priorPage = ((store.state.value as Any?) as? Map<*, *>)
+                    ?.get(pageKey) as? eu.kanade.translation.model.PageTranslationView
+                val priorTextlessReady = priorPage?.ocrStatus == StageStatus.READY
+                val isSpacer = PageSpacerDetector.isBlankSpacerStrip(decoded.bitmap)
                 val page = PageTranslation(sourceFileName = pageKey).apply {
                     imgWidth = decoded.bitmap.width.toFloat()
                     imgHeight = decoded.bitmap.height.toFloat()
@@ -260,31 +264,45 @@ internal class TranslationProcessor(
                     originalImgHeight = decoded.originalHeight.toFloat()
                     decodeSampleSize = decoded.sampleSize
                     sourceFingerprint = decoded.sourceFingerprint
-                    ocrStatus = StageStatus.SKIPPED
+                    ocrStatus = if (priorTextlessReady) StageStatus.READY else StageStatus.SKIPPED
                     translationStatus = StageStatus.SKIPPED
                     inpaintStatus = StageStatus.SKIPPED
                     originalImageFallback = true
                     updatedAt = System.currentTimeMillis()
-                    // colorize() never throws for a page failure: it marks
-                    // coloringStatus FAILED and returns null.
-                    val upscaler = activeUpscalingEngine()
-                    colorize(
-                        pageKey = pageKey,
-                        page = this,
-                        coloringEngine = engine,
-                        companionDir = if (upscaler != null) null else companionDir,
-                        base = decoded.bitmap,
-                        fromOriginal = true,
-                    )
-                    if (upscaler != null && coloringStatus == StageStatus.READY) {
-                        try {
-                            upscale(pageKey, this, upscaler, companionDir)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (t: Throwable) {
-                            if (t is VirtualMachineError || t is ThreadDeath) throw t
-                            coloringStatus = StageStatus.FAILED
-                            coloringError = t.message ?: "Upscaling failed"
+                    if (isSpacer) {
+                        coloringStatus = StageStatus.SKIPPED
+                        upscalingStatus = StageStatus.SKIPPED
+                    } else {
+                        // colorize() never throws for a page failure: it marks
+                        // coloringStatus FAILED and returns null.
+                        val upscaler = activeUpscalingEngine()
+                        colorize(
+                            pageKey = pageKey,
+                            page = this,
+                            coloringEngine = engine,
+                            companionDir = if (upscaler != null) null else companionDir,
+                            base = decoded.bitmap,
+                            fromOriginal = true,
+                        )
+                        if (upscaler != null && coloringStatus == StageStatus.READY) {
+                            try {
+                                upscale(pageKey, this, upscaler, companionDir)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (t: Throwable) {
+                                if (t is VirtualMachineError || t is ThreadDeath) throw t
+                                coloringStatus = StageStatus.FAILED
+                                coloringError = t.message ?: "Upscaling failed"
+                            }
+                        } else if (upscaler != null && coloringStatus == StageStatus.SKIPPED && priorTextlessReady) {
+                            try {
+                                upscale(pageKey, this, upscaler, companionDir, base = decoded.bitmap)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (t: Throwable) {
+                                if (t is VirtualMachineError || t is ThreadDeath) throw t
+                                upscalingStatus = StageStatus.FAILED
+                            }
                         }
                     }
                 }
@@ -303,7 +321,11 @@ internal class TranslationProcessor(
                     }
                     return PageColorizeOutcome.FAILED
                 }
-                return if (page.coloringStatus == StageStatus.READY) {
+                return if (
+                    page.coloringStatus == StageStatus.READY ||
+                    (isSpacer && page.coloringStatus == StageStatus.SKIPPED) ||
+                    (priorTextlessReady && page.upscalingStatus == StageStatus.READY)
+                ) {
                     PageColorizeOutcome.COMPLETED
                 } else {
                     PageColorizeOutcome.FAILED
@@ -393,6 +415,88 @@ internal class TranslationProcessor(
         }
     }
 
+    /**
+     * Upscale-only primitive for a textless page when upscaling is enabled without
+     * colorization: decodes the original, skips blank spacer strips, runs 4x
+     * super-resolution, and publishes a verified cleaned image while keeping the
+     * page in its [isTextlessTerminal] state.
+     */
+    suspend fun upscaleOriginalTextlessPage(
+        pageKey: String,
+        streamFn: () -> InputStream,
+        store: ChapterTranslationStore,
+        companionDir: UniFile?,
+        origin: PageWriteOrigin,
+    ): Boolean {
+        val upscaler = activeUpscalingEngine() ?: return false
+        val lease = when (val acquired = store.tryAcquirePageStageLease(pageKey, PageStage.Render, origin)) {
+            is LeaseAcquisition.Granted -> acquired.lease
+            is LeaseAcquisition.Denied -> return false
+        }
+        try {
+            val decoded = try {
+                decodeImage(pageKey, streamFn) { recognitionEngine }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                logcat(LogPriority.WARN, t) { "TranslationProcessor: decode failed for textless upscale on $pageKey" }
+                null
+            } ?: return false
+            try {
+                if (PageSpacerDetector.isBlankSpacerStrip(decoded.bitmap)) {
+                    store.updatePageFromCurrentSnapshot(pageKey, "$origin:spacer-skip") { current ->
+                        (current ?: PageTranslation(sourceFileName = pageKey)).apply {
+                            ocrStatus = StageStatus.READY
+                            translationStatus = StageStatus.SKIPPED
+                            inpaintStatus = StageStatus.SKIPPED
+                            coloringStatus = StageStatus.SKIPPED
+                            upscalingStatus = StageStatus.SKIPPED
+                            updatedAt = System.currentTimeMillis()
+                        }
+                    }
+                    return true
+                }
+                val priorOcrFingerprint = (
+                    ((store.state.value as Any?) as? Map<*, *>)
+                        ?.get(pageKey) as? eu.kanade.translation.model.PageTranslationView
+                    )?.ocrFingerprint
+                val page = PageTranslation(sourceFileName = pageKey).apply {
+                    imgWidth = decoded.bitmap.width.toFloat()
+                    imgHeight = decoded.bitmap.height.toFloat()
+                    originalImgWidth = decoded.originalWidth.toFloat()
+                    originalImgHeight = decoded.originalHeight.toFloat()
+                    decodeSampleSize = decoded.sampleSize
+                    sourceFingerprint = decoded.sourceFingerprint
+                    ocrFingerprint = priorOcrFingerprint
+                    ocrStatus = StageStatus.READY
+                    translationStatus = StageStatus.SKIPPED
+                    inpaintStatus = StageStatus.SKIPPED
+                    updatedAt = System.currentTimeMillis()
+                    try {
+                        upscale(pageKey, this, upscaler, companionDir, base = decoded.bitmap)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (t: Throwable) {
+                        if (t is VirtualMachineError || t is ThreadDeath) throw t
+                        logcat(LogPriority.WARN, t) { "TranslationProcessor: textless upscale failed for $pageKey" }
+                        upscalingStatus = StageStatus.FAILED
+                    }
+                }
+                val commit = try {
+                    store.updatePageFromCurrentSnapshot(pageKey, "$origin:upscale-textless") { page }
+                } finally {
+                    releasePageBitmaps(page)
+                }
+                return commit !is ChapterTranslationStore.PatchResult.Rejected &&
+                    page.upscalingStatus == StageStatus.READY
+            } finally {
+                releaseDecoded(decoded)
+            }
+        } finally {
+            store.releasePageStageLease(pageKey, origin, lease.token)
+        }
+    }
+
     /** Executes OCR on the serialized native lane. */
     suspend fun analyze(
         pageKey: String,
@@ -402,6 +506,22 @@ internal class TranslationProcessor(
         chapterName: String = "",
         priority: DevicePermitPriority = DevicePermitPriority.BACKGROUND,
     ): PageTranslation = withContext(Dispatchers.Default) {
+        if (PageSpacerDetector.isBlankSpacerStrip(bitmap)) {
+            logcat(LogPriority.INFO) {
+                "TranslationProcessor: page $pageKey is a blank spacer strip (${bitmap.width}x${bitmap.height}); skipping AI stages"
+            }
+            return@withContext PageTranslation(
+                sourceFileName = pageKey,
+                imgWidth = bitmap.width.toFloat(),
+                imgHeight = bitmap.height.toFloat(),
+                ocrStatus = StageStatus.READY,
+                translationStatus = StageStatus.SKIPPED,
+                inpaintStatus = StageStatus.SKIPPED,
+                coloringStatus = StageStatus.SKIPPED,
+                upscalingStatus = StageStatus.SKIPPED,
+                updatedAt = System.currentTimeMillis(),
+            )
+        }
         var timedOut = false
         var admissionFailed = false
         val result = withNativeLane(
@@ -426,7 +546,15 @@ internal class TranslationProcessor(
         page.imgWidth = bitmap.width.toFloat()
         page.imgHeight = bitmap.height.toFloat()
         page.updatedAt = System.currentTimeMillis()
-        if (page.ocrStatus != StageStatus.FAILED) page.ocrStatus = StageStatus.READY
+        if (page.ocrStatus != StageStatus.FAILED) {
+            page.ocrStatus = StageStatus.READY
+            if (page.blocks.isNotEmpty() && page.blocks.all { it.text.isBlank() }) {
+                logcat(LogPriority.INFO) {
+                    "TranslationProcessor: page $pageKey had ${page.blocks.size} empty-OCR box(es); marking textless"
+                }
+                page.blocks.clear()
+            }
+        }
         if (page.blocks.isEmpty() && page.ocrStatus == StageStatus.READY) {
             logcat(LogPriority.INFO) { "TranslationProcessor: page $pageKey has no text detected (textless)" }
             page.translationStatus = StageStatus.SKIPPED
@@ -597,7 +725,9 @@ internal class TranslationProcessor(
         fromOriginal: Boolean = false,
     ): Bitmap? = withContext(Dispatchers.Default) {
         val input = base ?: return@withContext null
-        if (translationPreferences?.colorizationSkipAlreadyColored()?.get() == true) {
+        val skipAlreadyColored =
+            ((translationPreferences?.colorizationSkipAlreadyColored() as? tachiyomi.core.common.preference.Preference<*>)?.get() as? Boolean) == true
+        if (skipAlreadyColored) {
             val colorCheck = PageColorDetector.analyze(input)
             if (colorCheck.isAlreadyColored) {
                 logcat(LogPriority.INFO) {
@@ -646,7 +776,9 @@ internal class TranslationProcessor(
                     else -> null
                 }
             }
-            if (bubbleRects.isNotEmpty() && translationPreferences?.colorizationProtectPaperMargins()?.get() != false) {
+            val protectPaperMargins =
+                ((translationPreferences?.colorizationProtectPaperMargins() as? tachiyomi.core.common.preference.Preference<*>)?.get() as? Boolean) != false
+            if (bubbleRects.isNotEmpty() && protectPaperMargins) {
                 val protected = MangaColorizationImageProcessing.suppressBubbleChroma(input, rawColored, bubbleRects)
                 if (protected !== rawColored) rawColored.recycle()
                 protected
@@ -799,6 +931,41 @@ internal class TranslationProcessor(
                 page.cleanedImageContentHash = null
                 page.originalImageFallback = true
             }
+        } else if (page.isTextlessTerminal) {
+            page.cleanedBitmap = upscaled
+            page.inpaintStatus = StageStatus.READY
+            page.inpaintRevision = PageTranslation.CURRENT_INPAINT_REVISION
+            page.originalImageFallback = false
+            try {
+                if (companionDir != null) {
+                    val publication = cleanedPublication
+                    if (publication != null) {
+                        val written = withContext(Dispatchers.IO) {
+                            publication.writeVerifiedCleanedImage(companionDir, pageKey, upscaled)
+                        }
+                        page.cleanedImageName = written.name
+                        page.cleanedImageContentHash = written.contentSha256
+                    }
+                }
+                if (page.cleanedImageName == null) {
+                    page.originalImageFallback = true
+                }
+            } catch (cancelled: CancellationException) {
+                withContext(NonCancellable) {
+                    if (page.cleanedBitmap === upscaled) {
+                        recycleIfNeeded(upscaled)
+                        page.cleanedBitmap = null
+                    }
+                    page.inpaintStatus = StageStatus.SKIPPED
+                }
+                throw cancelled
+            } catch (t: Throwable) {
+                logcat(LogPriority.WARN, t) { "TranslationProcessor: upscaled textless image publication failed for $pageKey" }
+                page.cleanedImageName = null
+                page.cleanedImageContentHash = null
+                page.inpaintStatus = StageStatus.SKIPPED
+                page.upscalingStatus = StageStatus.FAILED
+            }
         }
         upscaled
     }
@@ -874,31 +1041,48 @@ internal class TranslationProcessor(
                     )
                 }
                 if (page!!.isTextlessTerminal) {
-                    val coloringEngine = activeColorizationEngine()
-                    if (coloringEngine != null) {
+                    if (!page!!.isBlankSpacerTerminal) {
+                        val coloringEngine = activeColorizationEngine()
                         val upscaler = activeUpscalingEngine()
-                        activeStage = "COLOR"
-                        stageReporter?.invoke(TranslationStageSignal.COLORING)
-                        colorize(
-                            pageKey = pageKey,
-                            page = page!!,
-                            coloringEngine = coloringEngine,
-                            companionDir = if (upscaler != null) null else companionDir,
-                            base = decoded.bitmap,
-                            fromOriginal = true,
-                        )
-                        if (upscaler != null && page!!.coloringStatus == StageStatus.READY) {
+                        if (coloringEngine != null) {
+                            activeStage = "COLOR"
+                            stageReporter?.invoke(TranslationStageSignal.COLORING)
+                            colorize(
+                                pageKey = pageKey,
+                                page = page!!,
+                                coloringEngine = coloringEngine,
+                                companionDir = if (upscaler != null) null else companionDir,
+                                base = decoded.bitmap,
+                                fromOriginal = true,
+                            )
+                        }
+                        if (
+                            upscaler != null &&
+                            (
+                                coloringEngine == null ||
+                                    page!!.coloringStatus == StageStatus.READY ||
+                                    page!!.coloringStatus == StageStatus.SKIPPED
+                                )
+                        ) {
                             activeStage = "UPSCALE"
+                            val upscaleBase = page!!.coloredBitmap ?: decoded.bitmap
                             try {
-                                upscale(pageKey, page!!, upscaler, companionDir)
+                                upscale(pageKey, page!!, upscaler, companionDir, base = upscaleBase)
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (t: Throwable) {
-                                page!!.coloringStatus = StageStatus.FAILED
-                                page!!.coloringError = t.message ?: "Upscaling failed"
+                                if (t is VirtualMachineError || t is ThreadDeath) throw t
+                                if (coloringEngine != null && page!!.coloringStatus == StageStatus.READY) {
+                                    page!!.coloringStatus = StageStatus.FAILED
+                                    page!!.coloringError = t.message ?: "Upscaling failed"
+                                } else {
+                                    page!!.upscalingStatus = StageStatus.FAILED
+                                }
                             }
                         }
-                        stageReporter?.invoke(TranslationStageSignal.FINISHING)
+                        if (coloringEngine != null || upscaler != null) {
+                            stageReporter?.invoke(TranslationStageSignal.FINISHING)
+                        }
                     }
                     handOffColoredBitmapForDisplay(page!!)
                     return@withTimeout ProcessResult.Success(page!!)

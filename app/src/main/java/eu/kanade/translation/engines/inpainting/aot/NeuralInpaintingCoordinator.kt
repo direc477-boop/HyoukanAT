@@ -706,10 +706,13 @@ class NeuralInpaintingCoordinator(
         for (det in detectorBoxes) {
             val detW = det[2] - det[0]
             val detH = det[3] - det[1]
-            // Skip giant candidate boxes: manga free text is never a massive 2D square
-            if (detW > 400 && detH > 400) {
+            // Only reject degenerate near-full-page boxes upfront; large multi-line
+            // paragraphs (>400x400) can still be safely refined into narrow 1D text
+            // lines by Paddle DET below (the 300x300 guard on the raw-box fallback
+            // still prevents erasing unrefined 2D rectangles).
+            if (detW > (w * 0.92f).toInt() && detH > (h * 0.85f).toInt()) {
                 logcat(LogPriority.WARN) {
-                    "[inpaint] skipping oversized 2D detector box: [${det[0]},${det[1]},${det[2]},${det[3]}] (${detW}x$detH)"
+                    "[inpaint] skipping near-full-page 2D detector box: [${det[0]},${det[1]},${det[2]},${det[3]}] (${detW}x$detH)"
                 }
                 continue
             }
@@ -721,7 +724,21 @@ class NeuralInpaintingCoordinator(
 
             val crop = Bitmap.createBitmap(image, cx1, cy1, cx2 - cx1, cy2 - cy1)
             val lines = try {
-                paddleDetector.detectLines(crop, thresh = PADDLE_THRESH, boxThresh = PADDLE_BOX_THRESH, unclipRatio = PADDLE_UNCLIP_RATIO)
+                val primary = paddleDetector.detectLines(crop, thresh = PADDLE_THRESH, boxThresh = PADDLE_BOX_THRESH, unclipRatio = PADDLE_UNCLIP_RATIO)
+                if (primary.isNotEmpty()) {
+                    primary
+                } else {
+                    val boostedCrop = eu.kanade.translation.engines.vision.ocr.RoiPageRecognitionEngine.createDarkBoostedBitmap(crop)
+                    if (boostedCrop != null) {
+                        try {
+                            paddleDetector.detectLines(boostedCrop, thresh = PADDLE_THRESH, boxThresh = PADDLE_BOX_THRESH, unclipRatio = PADDLE_UNCLIP_RATIO)
+                        } finally {
+                            if (!boostedCrop.isRecycled) boostedCrop.recycle()
+                        }
+                    } else {
+                        emptyList()
+                    }
+                }
             } catch (e: Exception) {
                 logcat(LogPriority.WARN, e) { "[inpaint] report Paddle DET failed on crop" }
                 emptyList()
@@ -734,10 +751,30 @@ class NeuralInpaintingCoordinator(
                 for (line in lines) {
                     val b = line.bbox
                     if (b.size < 4) continue
-                    val px1 = (cx1 + b[0]).coerceIn(0, w)
-                    val py1 = (cy1 + b[1]).coerceIn(0, h)
-                    val px2 = (cx1 + b[2]).coerceIn(0, w)
-                    val py2 = (cy1 + b[3]).coerceIn(0, h)
+                    val rawX1 = (cx1 + b[0]).coerceIn(0, w)
+                    val rawY1 = (cy1 + b[1]).coerceIn(0, h)
+                    val rawX2 = (cx1 + b[2]).coerceIn(0, w)
+                    val rawY2 = (cy1 + b[3]).coerceIn(0, h)
+                    if (rawX2 <= rawX1 || rawY2 <= rawY1) continue
+
+                    // Discard fragments sitting strictly in the PADDLE_CROP_PAD halo that
+                    // belong to an adjacent untranslated/separate paragraph (e.g. grazing
+                    // ascenders 4..12px below det[3]).
+                    val rawBox = intArrayOf(rawX1, rawY1, rawX2, rawY2)
+                    val rawArea = eu.kanade.translation.engines.vision.ocr.BoxGeometry.bboxArea(rawBox)
+                    val interWithDet = eu.kanade.translation.engines.vision.ocr.BoxGeometry.intersectionArea(rawBox, det)
+                    val centerX = (rawX1 + rawX2) / 2
+                    val centerY = (rawY1 + rawY2) / 2
+                    val centerInsideDet = centerX in (det[0] - 2)..(det[2] + 2) &&
+                        centerY in (det[1] - 2)..(det[3] + 2)
+                    val belongsToDet = centerInsideDet ||
+                        (rawArea > 0 && interWithDet.toFloat() / rawArea.toFloat() >= 0.35f)
+                    if (!belongsToDet) continue
+
+                    val px1 = rawX1.coerceAtLeast((det[0] - 4).coerceAtLeast(0))
+                    val py1 = rawY1.coerceAtLeast((det[1] - 4).coerceAtLeast(0))
+                    val px2 = rawX2.coerceAtMost((det[2] + 4).coerceAtMost(w))
+                    val py2 = rawY2.coerceAtMost((det[3] + 4).coerceAtMost(h))
                     if (px2 > px1 && py2 > py1) {
                         group.add(intArrayOf(px1, py1, px2, py2))
                         paddleLineCount++

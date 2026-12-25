@@ -213,6 +213,37 @@ class TranslationProcessorTextlessColorizeTest {
         failure.page?.coloringStatus shouldBe StageStatus.FAILED
     }
 
+    @Test
+    fun `textless page upscales original directly when upscaling is enabled without colorization`() = runBlocking<Unit> {
+        val upscaledBitmap = mockk<Bitmap>(relaxed = true)
+        val publication = mockk<CleanedPublication>(relaxed = true)
+        every {
+            publication.writeVerifiedCleanedImage(any(), any(), upscaledBitmap, any())
+        } returns CleanedPublication.CleanedImageWriteResult("p1.cleaned.upscaled.jpg", "sha-clean-up")
+        val upscaler = FakeUpscalingEngine { upscaledBitmap }
+        val processor = TranslationProcessor(
+            context = context,
+            translationPreferences = prefs(colorizationEnabled = false, upscalingEnabled = true),
+            suppliedCleanedPublication = publication,
+        ).apply {
+            upscalingEngine = upscaler
+        }
+
+        val result = processor.processSinglePage(
+            pageKey = "p1.jpg",
+            streamFn = { ByteArrayInputStream(byteArrayOf(1)) },
+            recognitionEngine = textlessRecognitionEngine(),
+            translator = mockk(relaxed = true),
+            companionDir = mockk<UniFile>(relaxed = true),
+        )
+
+        val success = result.shouldBeInstanceOf<TranslationProcessor.ProcessResult.Success>()
+        success.page.isTextlessTerminal shouldBe true
+        success.page.upscalingStatus shouldBe StageStatus.READY
+        success.page.cleanedImageName shouldBe "p1.cleaned.upscaled.jpg"
+        verify(exactly = 1) { publication.writeVerifiedCleanedImage(any(), "p1.jpg", upscaledBitmap, any()) }
+    }
+
     private fun textlessRecognitionEngine(): PageRecognitionEngine = mockk(relaxed = true) {
         coEvery { analyze(any()) } returns PageTranslation(blocks = mutableListOf())
     }

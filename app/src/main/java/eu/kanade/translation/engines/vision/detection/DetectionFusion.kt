@@ -30,25 +30,60 @@ object DetectionFusion {
         imgWidth: Int,
         imgHeight: Int,
         panels: List<FloatArray> = emptyList(),
+        isDarkPage: Boolean = false,
     ): List<Detection> {
         if (imgWidth <= 0 || imgHeight <= 0) return rtDetrDetections
         if (bubbleMasks.isEmpty() && paddleLines.isEmpty()) return rtDetrDetections
 
-        val existingBubbles = rtDetrDetections.filter { it.label == 0 }.toMutableList()
-        val existingTexts = rtDetrDetections.filter { it.label == 1 || it.label == 2 }.toMutableList()
-        val addedBubbles = mutableListOf<Detection>()
-        val addedTexts = mutableListOf<Detection>()
+        val minPaddleLineScore = if (isDarkPage) 0.38f else MIN_PADDLE_BUBBLE_SCORE
+        val validPaddleLines = paddleLines.filter { line ->
+            val w = line.bbox[2] - line.bbox[0]
+            val h = line.bbox[3] - line.bbox[1]
+            line.meanScore >= minPaddleLineScore && max(w, h) >= 12 && min(w, h) >= 6
+        }
 
         val panelBoxes = panels.mapNotNull { p ->
             if (p.size < 4) null
             else clampBox(intArrayOf(p[0].toInt(), p[1].toInt(), p[2].toInt(), p[3].toInt()), imgWidth, imgHeight)
         }
 
-        val validPaddleLines = paddleLines.filter { line ->
-            val w = line.bbox[2] - line.bbox[0]
-            val h = line.bbox[3] - line.bbox[1]
-            line.meanScore >= MIN_PADDLE_BUBBLE_SCORE && max(w, h) >= 12 && min(w, h) >= 6
+        val existingBubbles = rtDetrDetections.filter { it.label == 0 }.toMutableList()
+        val bubbleBoxesForSplit = existingBubbles.mapNotNull { clampBox(it.bbox, imgWidth, imgHeight) }
+
+        // Drop oversized 2D free-text mega-boxes (>400x400 or >16% of page) when Paddle lines
+        // inside them form 2+ distinct paragraph clusters; step 3 then emits each paragraph cleanly.
+        val pageArea = imgWidth.toLong() * imgHeight.toLong()
+        val droppedMegaFreeTexts = HashSet<Detection>()
+        if (validPaddleLines.size >= 2) {
+            for (det in rtDetrDetections) {
+                if (det.label != 2) continue
+                val db = clampBox(det.bbox, imgWidth, imgHeight) ?: continue
+                val dw = db[2] - db[0]
+                val dh = db[3] - db[1]
+                val dArea = dw.toLong() * dh.toLong()
+                if ((dw > 400 && dh > 400) || dArea > pageArea * 16L / 100L) {
+                    val insideLines = validPaddleLines.filter { line ->
+                        val lArea = boxArea(line.bbox)
+                        lArea > 0f && intersectionArea(db, line.bbox) / lArea >= 0.50f
+                    }
+                    if (insideLines.size >= 2) {
+                        val subClusters = clusterLines(insideLines, panelBoxes, bubbleBoxesForSplit)
+                        if (subClusters.size >= 2) {
+                            droppedMegaFreeTexts.add(det)
+                        }
+                    }
+                }
+            }
         }
+
+        val baseDetections = if (droppedMegaFreeTexts.isEmpty()) {
+            rtDetrDetections
+        } else {
+            rtDetrDetections.filterNot { it in droppedMegaFreeTexts }
+        }
+        val existingTexts = baseDetections.filter { it.label == 1 || it.label == 2 }.toMutableList()
+        val addedBubbles = mutableListOf<Detection>()
+        val addedTexts = mutableListOf<Detection>()
 
         // 1. Rescue missed bubbles from bubbleMasks
         for (mask in bubbleMasks) {
@@ -138,8 +173,9 @@ object DetectionFusion {
 
         // 3. Cluster uncovered high-confidence PaddleOCR lines into free-text detections
         val maxAllowedArea = imgWidth.toLong() * imgHeight.toLong() * 18L / 100L
+        val minFreeLineScore = if (isDarkPage) 0.42f else MIN_PADDLE_FREE_SCORE
         val uncoveredLines = validPaddleLines.filter { line ->
-            if (line.meanScore < MIN_PADDLE_FREE_SCORE) return@filter false
+            if (line.meanScore < minFreeLineScore) return@filter false
             val lArea = boxArea(line.bbox)
             if (lArea <= 0f || lArea > maxAllowedArea) return@filter false
             existingTexts.none { t -> intersectionArea(line.bbox, t.bbox) / lArea >= 0.45f }
@@ -163,10 +199,17 @@ object DetectionFusion {
                     val rh = raw[3] - raw[1]
                     val rawArea = rw.toLong() * rh.toLong()
                     val aspect = max(rw, rh).toFloat() / max(1, min(rw, rh))
-                    if (rawArea < MIN_SINGLE_LINE_FREE_AREA ||
-                        maxScore < MIN_SINGLE_LINE_FREE_SCORE ||
-                        aspect < MIN_SINGLE_LINE_FREE_ASPECT
-                    ) {
+                    val passesStandardSingleLine = rawArea >= MIN_SINGLE_LINE_FREE_AREA &&
+                        maxScore >= MIN_SINGLE_LINE_FREE_SCORE &&
+                        aspect >= MIN_SINGLE_LINE_FREE_ASPECT
+                    // Short horizontal story-art dialogue quotes (e.g. "Please...", "W-what?",
+                    // "I... I don't know...") have high horizontal aspect ratio (>= 3.0x) and
+                    // realistic glyph height (>= 11px), unlike square/tiny manga SFX noise.
+                    val passesHorizontalDialogueLine = rw > rh && rh >= 11 && (
+                        (aspect >= 3.2f && rawArea >= 1000L && maxScore >= 0.62f) ||
+                            (isDarkPage && aspect >= 2.5f && rawArea >= 750L && maxScore >= 0.45f)
+                        )
+                    if (!passesStandardSingleLine && !passesHorizontalDialogueLine) {
                         continue
                     }
                 }
@@ -193,8 +236,8 @@ object DetectionFusion {
             }
         }
 
-        if (addedBubbles.isEmpty() && addedTexts.isEmpty()) return rtDetrDetections
-        return rtDetrDetections + addedBubbles + addedTexts
+        if (addedBubbles.isEmpty() && addedTexts.isEmpty() && droppedMegaFreeTexts.isEmpty()) return rtDetrDetections
+        return baseDetections + addedBubbles + addedTexts
     }
 
     private fun maybeAddBubble(

@@ -127,7 +127,10 @@ object WebtoonSlidingDetector {
                     val xOverlapRatio = if (minWidth > 0) xOverlap.toFloat() / minWidth.toFloat() else 0f
                     val yOverlap = max(0, min(current.bbox[3], candidate.bbox[3]) - max(current.bbox[1], candidate.bbox[1]))
                     val verticalGap = max(0, max(current.bbox[1], candidate.bbox[1]) - min(current.bbox[3], candidate.bbox[3]))
-                    val isSeamCollinear = xOverlapRatio >= 0.60f && (yOverlap > 0 || verticalGap <= 20)
+                    // Free-text paragraphs (label == 2) separated by a blank line (10..20px) must stay
+                    // distinct paragraphs rather than chain-merging into one oversized half-page box.
+                    val maxSeamGap = if (current.label == 2) 3 else 20
+                    val isSeamCollinear = xOverlapRatio >= 0.60f && (yOverlap > 0 || verticalGap <= maxSeamGap)
 
                     if (iou >= iouThreshold || containment >= 0.70f || isSeamCollinear) {
                         consumed[j] = true

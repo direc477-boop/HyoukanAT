@@ -16,7 +16,10 @@ import tachiyomi.domain.translation.UpscalingModel
 import java.io.File
 import java.io.FileNotFoundException
 import java.nio.FloatBuffer
+import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Multi-model on-device super-resolution engine supporting 2x and 4x manga/anime upscalers
@@ -110,20 +113,28 @@ internal class MultiModelUpscalingEngine(
                 ?: "Upscaling unavailable (${model.prefValue})",
         )
         require(!source.isRecycled) { "Source bitmap is already recycled" }
-        val srcW = source.width
-        val srcH = source.height
-        require(srcW > 0 && srcH > 0) { "Source bitmap dimensions must be positive (${srcW}x${srcH})" }
+        val rawSrcW = source.width
+        val rawSrcH = source.height
+        require(rawSrcW > 0 && rawSrcH > 0) { "Source bitmap dimensions must be positive (${rawSrcW}x${rawSrcH})" }
 
-        val maxInputDim = maxInputDimensionForScale(scale)
-        require(srcW <= maxInputDim && srcH <= maxInputDim) {
-            "Source bitmap ${srcW}x${srcH} exceeds maximum input dimension $maxInputDim for ${scale}x upscaling"
+        val (srcW, srcH) = computeWorkingInputSize(rawSrcW, rawSrcH, scale)
+        val workingSource = if (srcW != rawSrcW || srcH != rawSrcH) {
+            logcat(LogPriority.INFO) {
+                "[Upscaler] Pre-scaling wide/large page ${rawSrcW}x${rawSrcH} -> ${srcW}x${srcH} before ${scale}x super-resolution"
+            }
+            Bitmap.createScaledBitmap(source, srcW, srcH, true)
+        } else {
+            source
         }
 
         val outW = srcW * scale
         val outH = srcH * scale
         val outPixels = outW.toLong() * outH.toLong()
-        require(outPixels <= PageUpscalingEngine.MAX_OUTPUT_PIXELS) {
-            "Upscaled output ${outW}x${outH} ($outPixels px) exceeds limit ${PageUpscalingEngine.MAX_OUTPUT_PIXELS} px"
+        if (outPixels > PageUpscalingEngine.MAX_OUTPUT_PIXELS) {
+            if (workingSource !== source && !workingSource.isRecycled) workingSource.recycle()
+            throw IllegalArgumentException(
+                "Upscaled output ${outW}x${outH} ($outPixels px) exceeds limit ${PageUpscalingEngine.MAX_OUTPUT_PIXELS} px",
+            )
         }
 
         val xSlices = computeSlices(srcW)
@@ -134,7 +145,12 @@ internal class MultiModelUpscalingEngine(
         val tileInput = if (active.isUint8) null else FloatArray(TILE_SIDE * TILE_SIDE * 3)
         val tileInputBytes = if (active.isUint8) ByteArray(TILE_SIDE * TILE_SIDE * 3) else null
         val cropBuffer = IntArray(tileOutSide * tileOutSide)
-        val outputBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val outputBitmap = try {
+            Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        } catch (t: Throwable) {
+            if (workingSource !== source && !workingSource.isRecycled) workingSource.recycle()
+            throw t
+        }
 
         try {
             for (ys in ySlices) {
@@ -144,7 +160,7 @@ internal class MultiModelUpscalingEngine(
                     val tileW = xs.inEnd - xs.inStart
                     val outCropW = (xs.cropEnd - xs.cropStart) * scale
 
-                    source.getPixels(tilePixels, 0, tileW, xs.inStart, ys.inStart, tileW, tileH)
+                    workingSource.getPixels(tilePixels, 0, tileW, xs.inStart, ys.inStart, tileW, tileH)
                     if (active.isUint8) {
                         val bytesIn = requireNotNull(tileInputBytes)
                         packTileInputNhwcBytes(tilePixels, tileW, tileH, bytesIn)
@@ -205,6 +221,10 @@ internal class MultiModelUpscalingEngine(
         } catch (failure: Throwable) {
             outputBitmap.recycle()
             throw failure
+        } finally {
+            if (workingSource !== source && !workingSource.isRecycled) {
+                workingSource.recycle()
+            }
         }
     }
 
@@ -549,5 +569,30 @@ internal class MultiModelUpscalingEngine(
 
         fun maxInputDimensionForScale(scale: Int): Int =
             if (scale <= 2) 4096 else PageUpscalingEngine.MAX_INPUT_DIMENSION
+
+        /**
+         * Computes aspect-preserving working input dimensions bounded by both
+         * [maxInputDimensionForScale] and [PageUpscalingEngine.MAX_OUTPUT_PIXELS],
+         * so wide double-page spreads (e.g. 2770x1500, 3000x1500) are smoothly
+         * pre-scaled (e.g. -> 2048x1024 -> 8192x4096 at 4x) instead of failing.
+         */
+        fun computeWorkingInputSize(srcW: Int, srcH: Int, scale: Int): Pair<Int, Int> {
+            require(srcW > 0 && srcH > 0) { "Source dimensions must be positive (${srcW}x${srcH})" }
+            require(scale > 0) { "Scale must be positive ($scale)" }
+            val maxDim = maxInputDimensionForScale(scale)
+            val maxInputPixels = PageUpscalingEngine.MAX_OUTPUT_PIXELS / (scale.toLong() * scale.toLong())
+            val dimRatio = maxDim.toDouble() / max(srcW, srcH).toDouble()
+            val srcPixels = srcW.toLong() * srcH.toLong()
+            val pixelRatio = if (srcPixels > maxInputPixels) {
+                sqrt(maxInputPixels.toDouble() / srcPixels.toDouble())
+            } else {
+                1.0
+            }
+            val factor = min(1.0, min(dimRatio, pixelRatio))
+            if (factor >= 1.0) return srcW to srcH
+            val workW = (srcW * factor).roundToInt().coerceIn(1, maxDim)
+            val workH = (srcH * factor).roundToInt().coerceIn(1, maxDim)
+            return workW to workH
+        }
     }
 }

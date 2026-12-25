@@ -89,4 +89,20 @@ class BoxGeometryTest {
 
         BoxGeometry.isGeometricDuplicate(box(0, 0, 10, 10), box(100, 100, 120, 120), normal) shouldBe false
     }
+
+    @Test
+    fun `findMultiChildContainerIndices flags mega-box enclosing multiple distinct paragraphs`() {
+        val mega = box(64, 983, 734, 1666)
+        val p1 = box(65, 983, 729, 1055)
+        val p2 = box(87, 1072, 708, 1130)
+        val p3 = box(96, 1294, 710, 1379)
+        // Single-child duplicate pair elsewhere on page must NOT be flagged as a multi-child container
+        val singleOuter = box(100, 100, 300, 200)
+        val singleInner = box(105, 105, 295, 195)
+
+        val indices = BoxGeometry.findMultiChildContainerIndices(
+            listOf(mega, p1, p2, p3, singleOuter, singleInner),
+        )
+        indices shouldBe setOf(0)
+    }
 }

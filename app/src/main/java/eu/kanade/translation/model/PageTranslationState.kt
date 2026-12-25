@@ -36,6 +36,9 @@ fun PageTranslationView.displayImageName(colorizationEnabled: Boolean): String? 
             coloredImageName != null &&
             coloringStatus == StageStatus.READY &&
             (isCleanedImageReady || coloredFromOriginal) -> coloredImageName
+        isTextlessTerminal &&
+            upscalingStatus == StageStatus.READY &&
+            isCleanedImageReady -> cleanedImageName
         else -> cleanedImageName?.takeIf { isTranslationDisplayReady }
     }
 

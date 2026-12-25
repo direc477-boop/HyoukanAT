@@ -76,6 +76,25 @@ class TranslationProcessorTest {
     }
 
     @Test
+    fun `analyze prunes all-blank OCR boxes into textless terminal state`() = runTest {
+        val bitmap: Bitmap = mockk(relaxed = true) {
+            every { width } returns 800
+            every { height } returns 1200
+        }
+        val page = PageTranslation(blocks = mutableListOf(createBlock("   "), createBlock("")))
+        val engine: PageRecognitionEngine = mockk {
+            coEvery { analyze(bitmap) } returns page
+        }
+
+        val result = processor.analyze("page_empty_ocr.jpg", bitmap, engine)
+
+        result.blocks.isEmpty() shouldBe true
+        result.isTextlessTerminal shouldBe true
+        result.translationStatus shouldBe StageStatus.SKIPPED
+        result.inpaintStatus shouldBe StageStatus.SKIPPED
+    }
+
+    @Test
     fun `translatePage translates block and marks ready`() = runTest {
         val block = createBlock("こんにちは")
         val page = PageTranslation(

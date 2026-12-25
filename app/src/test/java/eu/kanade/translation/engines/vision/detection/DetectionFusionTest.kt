@@ -213,4 +213,37 @@ class DetectionFusionTest {
             ),
         )
     }
+
+    @Test
+    fun `fuse splits oversized free-text mega-box into distinct paragraphs and rescues short dark-page dialogue`() {
+        val megaBox = Detection(
+            bbox = intArrayOf(64, 983, 734, 1666),
+            label = 2,
+            score = 0.84f,
+            className = "text_free",
+        )
+        val lines = listOf(
+            // Short single-line quote "Please..." (85x18 = 1530 px^2, aspect 4.72)
+            TextLine(intArrayOf(355, 420, 440, 438), meanScore = 0.58f),
+            // Paragraph 1 inside megaBox
+            TextLine(intArrayOf(110, 1150, 690, 1166), meanScore = 0.80f),
+            TextLine(intArrayOf(115, 1169, 685, 1185), meanScore = 0.82f),
+            // Paragraph 2 inside megaBox (separated by 35px blank gap)
+            TextLine(intArrayOf(110, 1220, 690, 1236), meanScore = 0.81f),
+            TextLine(intArrayOf(112, 1239, 688, 1255), meanScore = 0.79f),
+        )
+
+        val fused = DetectionFusion.fuse(
+            rtDetrDetections = listOf(megaBox),
+            bubbleMasks = emptyList(),
+            paddleLines = lines,
+            imgWidth = 800,
+            imgHeight = 1701,
+            isDarkPage = true,
+        )
+
+        assertFalse(fused.contains(megaBox), "Oversized multi-paragraph mega-box should be split")
+        assertEquals(3, fused.size)
+        assertTrue(fused.any { it.top <= 420 && it.bottom >= 438 }, "Short dialogue quote should be rescued")
+    }
 }

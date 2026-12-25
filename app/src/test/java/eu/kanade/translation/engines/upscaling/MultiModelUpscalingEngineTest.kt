@@ -133,4 +133,18 @@ class MultiModelUpscalingEngineTest {
         ((argb[1] shr 8) and 0xFF) shouldBe 240
         (argb[1] and 0xFF) shouldBe 245
     }
+
+    @Test
+    fun `computeWorkingInputSize keeps standard pages intact and pre-scales wide double spreads for 4x`() {
+        MultiModelUpscalingEngine.computeWorkingInputSize(1125, 1500, scale = 4) shouldBe (1125 to 1500)
+        MultiModelUpscalingEngine.computeWorkingInputSize(3000, 1500, scale = 2) shouldBe (3000 to 1500)
+
+        val (w3000, h3000) = MultiModelUpscalingEngine.computeWorkingInputSize(3000, 1500, scale = 4)
+        w3000 shouldBe 2048
+        h3000 shouldBe 1024
+
+        val (w2770, h2770) = MultiModelUpscalingEngine.computeWorkingInputSize(2770, 1500, scale = 4)
+        w2770 shouldBe 2048
+        h2770 shouldBe 1109
+    }
 }

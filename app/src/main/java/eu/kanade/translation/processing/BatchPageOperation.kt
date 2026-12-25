@@ -216,6 +216,28 @@ internal class BatchPageOperation(
                 publish(progress, Progress(chapterKey, completedCount, totalCount, "COLORING"), onProgress)
                 continue
             }
+            if (PageSpacerDetector.isBlankSpacerStrip(decoded.bitmap)) {
+                val spacerPage = PageTranslation(sourceFileName = pageKey).apply {
+                    imgWidth = decoded.bitmap.width.toFloat()
+                    imgHeight = decoded.bitmap.height.toFloat()
+                    originalImgWidth = decoded.originalWidth.toFloat()
+                    originalImgHeight = decoded.originalHeight.toFloat()
+                    decodeSampleSize = decoded.sampleSize
+                    sourceFingerprint = decoded.sourceFingerprint
+                    ocrStatus = StageStatus.READY
+                    translationStatus = StageStatus.SKIPPED
+                    inpaintStatus = StageStatus.SKIPPED
+                    coloringStatus = StageStatus.SKIPPED
+                    upscalingStatus = StageStatus.SKIPPED
+                    originalImageFallback = true
+                    updatedAt = System.currentTimeMillis()
+                }
+                processor.releaseDecoded(decoded)
+                store.updatePageFromCurrentSnapshot(pageKey, "batch:colorize-spacer-skip") { spacerPage }
+                completedCount++
+                publish(progress, Progress(chapterKey, completedCount, totalCount, "COLORING"), onProgress)
+                continue
+            }
             val page = try {
                 // Live indicator: holders and the batch tracker see the page
                 // mid-run instead of only the final commit.
@@ -394,19 +416,29 @@ internal class BatchPageOperation(
 
                 // Textless pages are complete immediately!
                 if (page.blocks.isEmpty() || page.isTextlessTerminal) {
-                    // A no-text page still colorizes its original when
-                    // colorization is on and no identity-verified colored
-                    // result exists — no detector is forced for it.
-                    if (processor.activeColorizationEngine() != null &&
-                        priorColoredFingerprint != page.sourceFingerprint
-                    ) {
-                        processor.colorizeOriginalPage(
-                            pageKey = pageKey,
-                            streamFn = { streamProvider(pageKey) },
-                            store = store,
-                            companionDir = companionDir,
-                            origin = PageWriteOrigin.BATCH,
-                        )
+                    if (!page.isBlankSpacerTerminal) {
+                        val hasColorizer = processor.activeColorizationEngine() != null
+                        val hasUpscaler = processor.activeUpscalingEngine() != null
+                        // A no-text page still colorizes its original when
+                        // colorization is on and no identity-verified colored
+                        // result exists — no detector is forced for it.
+                        if (hasColorizer && priorColoredFingerprint != page.sourceFingerprint) {
+                            processor.colorizeOriginalPage(
+                                pageKey = pageKey,
+                                streamFn = { streamProvider(pageKey) },
+                                store = store,
+                                companionDir = companionDir,
+                                origin = PageWriteOrigin.BATCH,
+                            )
+                        } else if (!hasColorizer && hasUpscaler) {
+                            processor.upscaleOriginalTextlessPage(
+                                pageKey = pageKey,
+                                streamFn = { streamProvider(pageKey) },
+                                store = store,
+                                companionDir = companionDir,
+                                origin = PageWriteOrigin.BATCH,
+                            )
+                        }
                     }
                     completedCount++
                     publish(progress, Progress(chapterKey, completedCount, totalCount, "OCR_BARRIER"), onProgress)

@@ -1059,14 +1059,6 @@ class ReaderViewModel(
         translationPreferences.autoTranslate().set(false)
         translationPreferences.autoColorize().set(false)
 
-        if (translationPreferences.translationEnabled().get()) {
-            viewModelScope.launchIO {
-                try {
-                    translationManager.warmUp()
-                } catch (_: Throwable) {}
-            }
-        }
-
         state.map { it.viewerChapters?.currChapter?.chapter?.id }
             .distinctUntilChanged()
             .filterNotNull()
@@ -1077,6 +1069,13 @@ class ReaderViewModel(
 
         translationPreferences.autoTranslate().changes()
             .onEach { enabled ->
+                if (enabled && translationPreferences.translationEnabled().get()) {
+                    viewModelScope.launchIO {
+                        try {
+                            translationManager.warmUp()
+                        } catch (_: Throwable) {}
+                    }
+                }
                 translationController.onReaderAutoToggled(enabled)
             }
             .launchIn(viewModelScope)

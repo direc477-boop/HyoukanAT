@@ -101,4 +101,52 @@ object BoxGeometry {
         center = 0.12f,
         size = 0.20f,
     )
+
+    /**
+     * Returns indices in [boxes] that act as over-merged multi-child container
+     * boxes: boxes significantly larger than (`>= 1.8x` area) and enclosing
+     * (`>= 72%` of child area) at least 2 mutually distinct smaller boxes
+     * (`IoU < 0.25` and mutual containment `< 0.50`).
+     *
+     * Dropping such mega-boxes before greedy containment dedupe prevents a single
+     * half-page detector box (e.g. wrapping 7 stacked story-art paragraphs) from
+     * deleting all of its individual child paragraph detections.
+     */
+    fun findMultiChildContainerIndices(boxes: List<IntArray>): Set<Int> {
+        if (boxes.size < 3) return emptySet()
+        val areas = IntArray(boxes.size) { bboxArea(boxes[it]) }
+        val containers = HashSet<Int>()
+        for (i in boxes.indices) {
+            val parentArea = areas[i]
+            if (parentArea <= 0) continue
+            val parentBox = boxes[i]
+            val distinctChildren = ArrayList<IntArray>(4)
+            for (j in boxes.indices) {
+                if (i == j) continue
+                val childArea = areas[j]
+                if (childArea <= 0) continue
+                if (parentArea.toFloat() < childArea.toFloat() * 1.8f) continue
+                val childBox = boxes[j]
+                val containment = intersectionArea(parentBox, childBox).toFloat() / childArea.toFloat()
+                if (containment < 0.72f) continue
+
+                val overlapsExistingChild = distinctChildren.any { existing ->
+                    if (iou(existing, childBox) >= 0.25f) {
+                        true
+                    } else {
+                        val minChildArea = min(bboxArea(existing), childArea)
+                        minChildArea > 0 && intersectionArea(existing, childBox).toFloat() / minChildArea.toFloat() >= 0.50f
+                    }
+                }
+                if (!overlapsExistingChild) {
+                    distinctChildren.add(childBox)
+                    if (distinctChildren.size >= 2) {
+                        containers.add(i)
+                        break
+                    }
+                }
+            }
+        }
+        return containers
+    }
 }

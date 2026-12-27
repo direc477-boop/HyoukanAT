@@ -1,6 +1,6 @@
 # Model Sources, Provisioning, and Licenses
 
-This document inventories all 47 machine-learning model files defined in [scripts/models.manifest](../scripts/models.manifest) (43 included in the default APK build + 4 optional Fumeto translation assets excluded by default).
+This document inventories all 50 machine-learning model files defined in [scripts/models.manifest](../scripts/models.manifest) (46 included in the default APK build + 4 optional Fumeto translation assets excluded by default).
 
 Model files are provisioned at build time by [scripts/fetch_models.py](../scripts/fetch_models.py) into `app/src/main/assets/models/` and verified by exact byte size and SHA-256. The source repository is not intended to commit binary model weights. See [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) for full third-party asset and SDK notices.
 
@@ -18,7 +18,7 @@ python3 scripts/fetch_models.py
 - **Default APK build (without Fumeto):** `.\gradlew.bat :app:assemblePreview` excludes `assets/models/fumeto/` automatically; users can download Fumeto on demand inside the app via `FumetoModelDownloader` (with SHA-256 verification).
 - **Bundle Fumeto inside the APK:** pass `-PincludeFumeto=true` to Gradle.
 - **Clean provisioned models:** `python3 scripts/fetch_models.py --clean` removes only files listed in `scripts/models.manifest`.
-- All 43 default model entries (including the LiteRT NPU/GPU `.tflite` assets, FFDNet denoising models, and 6 super-resolution upscalers with generic W8A8/W8A16 LiteRT NPU acceleration) are fetched or converted automatically by `scripts/fetch_models.py` with full SHA-256 verification.
+- All 46 default model entries (including CharSpot v2 Small/Nano OCR, the LiteRT NPU/GPU `.tflite` assets, FFDNet denoising models, and 6 super-resolution upscalers with generic W8A8/W8A16 LiteRT NPU acceleration) are fetched or converted automatically by `scripts/fetch_models.py` with full SHA-256 verification.
 
 ---
 
@@ -30,7 +30,7 @@ python3 scripts/fetch_models.py
 | **Panel Detection** | `panel_detector_fp16.tflite` (LiteRT NPU Qualcomm / MediaTek → GPU → CPU) | `manga_panel_detector_int8.onnx` (ONNX) | NPU disk cache enabled. |
 | **Bubble Segmentation** | `bubble_segmenter_fp16.tflite` (LiteRT NPU Qualcomm / MediaTek → GPU → CPU) | `manga109_bubble_int8.onnx` (ONNX) | Produces `BubbleMaskRle` masks for oval text fitting & masked inpainting. |
 | **OCR — Line Detection** | `manga_det_960_fp16.tflite` (LiteRT NPU → GPU → CPU) | `paddle-v6-small/det/inference.onnx` (ONNX CPU) | NPU disk cache enabled. |
-| **OCR — Recognition** | `PP-OCRv6` LiteRT (5 width buckets), `MangaOCR` (JP priority), `MIT 48px CTC`, `ML Kit` | `paddle-v6-small/inference.onnx` (ONNX) | `MangaOCR` is prioritized for Japanese blocks. |
+| **OCR — Recognition** | `CharSpot v2 Small/Nano` (JP default), `PP-OCRv6` LiteRT (5 width buckets), `MangaOCR` (JP alt), `MIT 48px CTC`, `ML Kit` | `paddle-v6-small/inference.onnx` (ONNX) | `CharSpot v2 Small` (`model_fast.onnx`, Apache-2.0) is the default for Japanese blocks. |
 | **Inpainting** | `manga_lama_fused_fp16.tflite` / `aot_512_regen_gap_fp16.tflite` (LiteRT GPU) | Classical median diffusion / OpenCV Telea | Flat-bubble bypass avoids neural cost on solid-color bubbles. |
 | **Colorization** | `manga_colorize_litert_npu_w8a16.tflite` (LiteRT NPU 512×768 W8A16, 48.72 dB) / `manga_colorize_litert_fp16.tflite` (LiteRT GPU FP16) | `manga_colorize_litert_w8a8.tflite` (LiteRT CPU W8, 41.99 dB) → `manga_colorize_int8.onnx` (ONNX) | Native NHWC, universal FFDNet pre-denoising, wide-spread tiling, chapter palette hints, and 8 MP Guided Joint-Bilateral AGSL combine. |
 | **Pre-Colorization Denoising (FFDNet)** | `ffdnet_512_w8a8.tflite` (LiteRT NPU 512×512 W8A8 UINT8) | `ffdnet_fp16.onnx` (ONNX CPU, ~5.0 s/page) → `ffdnet_512_fp16.tflite` | Optional screentone denoising (`sigma=25`) prior to colorization. |
@@ -39,7 +39,7 @@ python3 scripts/fetch_models.py
 
 ---
 
-## Complete Model Inventory (47 Manifest Entries)
+## Complete Model Inventory (50 Manifest Entries)
 
 ### 1. Detection & Segmentation (5 files)
 
@@ -58,10 +58,13 @@ python3 scripts/fetch_models.py
 | `inpainting/manga_lama_fused_fp16.tflite` | 102,324,796 | `cb37f4edc40f7df953f6f599a2dbb467fc1654d99b4fc42758be1cac0252365f` | [TachiyomiATVibe inpainting-fp16-v1](https://github.com/KimreneOuk/TachiyomiATVibe/releases/download/inpainting-fp16-v1/manga_lama_fused_fp16.tflite) | **Unverified checkpoint grant** (upstream cards vary between Apache-2.0 and MIT without standalone license files). |
 | `inpainting/aot_512_regen_gap_fp16.tflite` | 11,469,264 | `da17c1cb341d994d54ca5a88a02cf59ef129e2081bff879fa3136b391b2e0087` | [TachiyomiATVibe inpainting-fp16-v1](https://github.com/KimreneOuk/TachiyomiATVibe/releases/download/inpainting-fp16-v1/aot_512_regen_gap_fp16.tflite) | **Unverified checkpoint grant** (upstream card says MIT; `manga-image-translator` code is GPL-3.0). |
 
-### 3. OCR — MangaOCR, MIT 48px CTC, and PP-OCRv6 (16 files)
+### 3. OCR — CharSpot v2, MangaOCR, MIT 48px CTC, and PP-OCRv6 (19 files)
 
 | Local path (`app/src/main/assets/models/...`) | Size (bytes) | SHA-256 | Upstream source | License / Status |
 | --- | ---: | --- | --- | --- |
+| `ocr/charspot-v2/charspot_v2_small.onnx` | 41,860,935 | `8b1c47c01ae7bdf3504f358a3e170b69bb1a7e2d93e7374391d7d71b8ac112c0` | [muscgab/manga-ocr-charspot-v2-small](https://huggingface.co/muscgab/manga-ocr-charspot-v2-small/resolve/5ff97a1180b7ba5f3d69ebdb61b145b4be9765f6/model_fast.onnx) | Apache-2.0 declared upstream. |
+| `ocr/charspot-v2/charspot_v2_nano.onnx` | 7,821,230 | `32517d96e431a46f666a9ce57a7f183ebf3bbdd6f6f78eda414db06a32b7e3e8` | [muscgab/manga-ocr-charspot-v2-nano](https://huggingface.co/muscgab/manga-ocr-charspot-v2-nano/resolve/b9cedc1046a389982740636bd3e68370cd9fc3c2/model.onnx) | Apache-2.0 declared upstream. |
+| `ocr/charspot-v2/vocab.json` | 62,244 | `9f72fc7852b1432bcb61b3b94b2e4cd8abef52b01e9051550a6a3070e2b314d5` | [muscgab/manga-ocr-charspot-v2-small](https://huggingface.co/muscgab/manga-ocr-charspot-v2-small/resolve/5ff97a1180b7ba5f3d69ebdb61b145b4be9765f6/vocab.json) | Apache-2.0 declared upstream. |
 | `ocr/encoder.onnx` | 17,070,003 | `d1fb455a07c1508cc56a4f4e15e2ed74aca9a4d78fd220ecc0ff39625d67e1b3` | [ogkalu/manga-ocr-mobile](https://huggingface.co/ogkalu/manga-ocr-mobile/resolve/aa0d7d3199f5843f8f5d743f85b44098c8e3ac98/encoder.onnx) | Apache-2.0 declared upstream (`kha-white/manga-ocr`). |
 | `ocr/decoder_init.onnx` | 24,875,052 | `612f97e22848620fb36fcac611467689cb4213d91f2d84f6a19042ad57d475f1` | [ogkalu/manga-ocr-mobile](https://huggingface.co/ogkalu/manga-ocr-mobile/resolve/aa0d7d3199f5843f8f5d743f85b44098c8e3ac98/decoder_init.onnx) | Apache-2.0 declared upstream. |
 | `ocr/decoder_step.onnx` | 22,776,797 | `a244b814a3a669190f9eae737960997633597cfa055fa186347e872bee834bc9` | [ogkalu/manga-ocr-mobile](https://huggingface.co/ogkalu/manga-ocr-mobile/resolve/aa0d7d3199f5843f8f5d743f85b44098c8e3ac98/decoder_step.onnx) | Apache-2.0 declared upstream. |

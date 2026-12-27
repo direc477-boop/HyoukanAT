@@ -14,6 +14,31 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 All notable changes since the fork merge of **[Houri](https://github.com/PineappleTwilight/komikku-pineapple)** (`v1.25.3`) and **[TachiyomiATVibe](https://github.com/KimreneOuk/TachiyomiATVibe)**.
 
+### [2026-12-27] — Spanning Strip Suppression, Stacked Bubble Layout Fix & CharSpot v2 Post-Processing (`81ac380`)
+#### Fixed
+- **Spurious vertical spanning-strip suppression (`BoxGeometry`, `OcrBlockDeduplication`)**: added `BoxGeometry.findSpanningStripContainerIndices` to drop extreme-aspect-ratio detector strips (`AR >= 5.0`, length `>= 350 px`) that cut across ≥ 2 distinct speech bubbles, eliminating ghost overlapping text and cross-panel over-erasure while keeping legitimate isolated vertical bubbles intact.
+- **Vertically stacked horizontal bubble collisions (`TextLayoutPlanner`)**: obstacle clipping now compares horizontal and vertical slices and picks the larger usable area, preventing vertically stacked horizontal chat bubbles from rendering on top of each other.
+- **CharSpot v2 Japanese post-processing (`MangaOcrCharspotEngine`)**:
+  - Added `isLikelyJapaneseNoiseHallucination` to filter garbled ASCII/mixed hallucinations on tiny background crops (keyboards, spines, shop signs) while keeping legitimate short manga tokens (`DQ`, `MH`, `OK`) and Japanese dialogue.
+  - Added `normalizeJapaneseMangaText` to convert `う゛`/`ウ゛` → `ゔ`/`ヴ`, strip standalone dakuten (`゛`) after non-dakuten kana (`あ゛`, `イ゛`, `え゛`), and collapse excessive `♡`/`…` runs that previously triggered ML Kit translation repetition loops.
+
+### [2026-12-26] — CharSpot v2 Small & Nano Japanese OCR Integration (`909cfe3`)
+#### Added
+- **CharSpot v2 OCR Engine (`MangaOcrCharspotEngine`)**: integrated `muscgab/manga-ocr-charspot` **v2 Small** (`model_fast.onnx`, 41.9 MB) and **v2 Nano** (`model.onnx`, 7.8 MB) with `vocab.json` (Apache-2.0) in `OnnxModelStore`, `RoiPageRecognitionEngine`, `TranslationOptions`, `TranslationTrace`, and `scripts/models.manifest` (50 manifest entries total).
+- **CharSpot v2 Optimizations**: on-disk ORT optimized graph caching (`*.ort_opt.onnx`), per-character/block confidence filtering (`MIN_CHAR_SCORE = 0.18`, `MIN_BLOCK_CONFIDENCE = 0.22`, `MIN_SHORT_BLOCK_CONFIDENCE = 0.30`), mild unsharp mask on downscaled crops (`scale < 0.6`), and large dense horizontal paragraph splitting (`recognizeLargeHorizontalBlock` via `paddleDet` lines with luminance-contrast ink-valley projection fallback).
+- **Unit tests**: added `MangaOcrCharspotEngineTest` and updated `OcrModelCatalogTest`.
+
+#### Changed
+- **Japanese default OCR (`OcrModelCatalog`, `TranslationPreferences`)**: promoted **CharSpot v2 Small** to the default OCR for Japanese (`CharSpot v2 Small` → `CharSpot v2 Nano` → `MangaOCR` → `OCR 48px CTC` / `PaddleOCR v6 small` → `ML Kit`), cutting Japanese OCR time by ~58% vs MangaOCR on Redmi Note 13 Pro 5G.
+
+### [2026-12-25] — Colorization NPU W8A16, GPU FP16, Guided 8MP Chroma & Spread Tiling (`a236724`, `21b0ce4`)
+#### Added
+- **Native NHWC LiteRT Colorization (`convert_colorizer_litert.py`)**: added `manga_colorize_litert_npu_w8a16.tflite` (NPU 16-bit activations, 48.72 dB PSNR vs ONNX FP32), `manga_colorize_litert_fp16.tflite` (LiteRT GPU FP16 with OpenCL group alignment), and `manga_colorize_litert_w8a8.tflite` (41.99 dB CPU XNNPACK).
+- **Guided 8 MP Chroma & Spread Tiling**: upgraded `AgslChromaCombiner` and `CpuChromaCombiner` with Joint Bilateral + gradient-flatness guided chroma upsampling, horizontal double-page spread cosine tiling (`colorizeWideSpreadTiled`), universal FFDNet pre-denoising, and `ChapterColorPaletteHints`.
+
+#### Fixed
+- **Blank OCR blocks & wide-spread buffer (`21b0ce4`)**: stripped blank OCR blocks in `RoiPageRecognitionEngine` and fixed wide-spread tile buffer dimensions in `MangaColorizationImageProcessing`.
+
 ### [2026-12-21] — OCR 48px CTC Improvements, LiteRT FP16 CPU Backend & v2 Pipeline Hardening (`fe5f829`)
 #### Added
 - **OCR 48px CTC LiteRT FP16 CPU backend (`litert_xnnpack`)**: added `initializeLiteRt(...)`, `Ocr48pxCtcTiming`, and automatic LiteRT detection/loading in `Ocr48pxCtcEngine`, `OnnxModelStore` (`ensureOcr48pxCtcLiteRt`), and `RoiPageRecognitionEngine` with automatic fallback to ONNX INT8 CPU.

@@ -9,7 +9,7 @@ The root application source code license is in [LICENSE](LICENSE) (Apache Licens
 
 ---
 
-## 1. Machine-Learning Model Weights (Default Build — 26 Assets)
+## 1. Machine-Learning Model Weights (Default Build — 29 Core + Denoising/Upscaling Assets)
 
 | Asset file (`app/src/main/assets/models/...`) | SHA-256 | Provenance and license status |
 | --- | --- | --- |
@@ -20,6 +20,9 @@ The root application source code license is in [LICENSE](LICENSE) (Apache Licens
 | `segmentation/litert/bubble_segmenter_fp16.tflite` | `2d922f5aabd1bec13d09f7aa6dfbdb661eea8c13e63ef8cf08d12b0e5767343f` | LiteRT FP16 conversion of `huyvux3005/manga109-segmentation-bubble` (provisioned via `litert-npu-models-v1` release asset). **Same unresolved Ultralytics AGPL-3.0 / Manga109 status** as above. |
 | `inpainting/manga_lama_fused_fp16.tflite` | `cb37f4edc40f7df953f6f599a2dbb467fc1654d99b4fc42758be1cac0252365f` | LiteRT FP16 inpainting asset from `KimreneOuk/TachiyomiATVibe` (`inpainting-fp16-v1`). Upstream model cards vary (Apache-2.0 / MIT) without a standalone license file; **checkpoint redistribution grant unverified**. |
 | `inpainting/aot_512_regen_gap_fp16.tflite` | `da17c1cb341d994d54ca5a88a02cf59ef129e2081bff879fa3136b391b2e0087` | LiteRT FP16 AOT-GAN 512 asset from `KimreneOuk/TachiyomiATVibe` (`inpainting-fp16-v1`). Upstream card declares MIT, but original `zyddnys/manga-image-translator` code is GPL-3.0; **checkpoint redistribution grant unverified**. |
+| `ocr/charspot-v2/charspot_v2_small.onnx` | `8b1c47c01ae7bdf3504f358a3e170b69bb1a7e2d93e7374391d7d71b8ac112c0` | Pinned `muscgab/manga-ocr-charspot-v2-small` (`model_fast.onnx`). Apache-2.0 declared upstream. |
+| `ocr/charspot-v2/charspot_v2_nano.onnx` | `32517d96e431a46f666a9ce57a7f183ebf3bbdd6f6f78eda414db06a32b7e3e8` | Pinned `muscgab/manga-ocr-charspot-v2-nano` (`model.onnx`). Apache-2.0 declared upstream. |
+| `ocr/charspot-v2/vocab.json` | `9f72fc7852b1432bcb61b3b94b2e4cd8abef52b01e9051550a6a3070e2b314d5` | Pinned `muscgab/manga-ocr-charspot-v2-small` vocabulary (`vocab.json`). Apache-2.0 declared upstream. |
 | `ocr/encoder.onnx` | `d1fb455a07c1508cc56a4f4e15e2ed74aca9a4d78fd220ecc0ff39625d67e1b3` | Pinned `ogkalu/manga-ocr-mobile` split export (lineage: `kha-white/manga-ocr`). Apache-2.0 declared upstream. |
 | `ocr/decoder_init.onnx` | `612f97e22848620fb36fcac611467689cb4213d91f2d84f6a19042ad57d475f1` | Pinned `ogkalu/manga-ocr-mobile` split export. Apache-2.0 declared upstream. |
 | `ocr/decoder_step.onnx` | `a244b814a3a669190f9eae737960997633597cfa055fa186347e872bee834bc9` | Pinned `ogkalu/manga-ocr-mobile` split export. Apache-2.0 declared upstream. |

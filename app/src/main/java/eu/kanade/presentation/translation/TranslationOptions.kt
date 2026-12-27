@@ -36,6 +36,16 @@ internal val aiProviderOptions: List<SelectorOption<AiEngine>> =
 @Composable
 internal fun ocrModelOptions(): List<SelectorOption<OcrModel>> = listOf(
     SelectorOption(
+        value = OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL,
+        label = "CharSpot v2 Small",
+        subtitle = "Manga JA alta precisión (1 pasada, sin bucles)",
+    ),
+    SelectorOption(
+        value = OcrModel.MANGA_OCR_CHARSPOT_V2_NANO,
+        label = "CharSpot v2 Nano",
+        subtitle = "Manga JA ultrarrápido (~7.8 MB, 1 pasada)",
+    ),
+    SelectorOption(
         value = OcrModel.PADDLEOCR_V6_SMALL,
         label = "PaddleOCR v6",
         subtitle = stringResource(ATMR.strings.reader_translation_ocr_paddle_summary),

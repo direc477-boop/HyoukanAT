@@ -552,6 +552,14 @@ class RoiPageRecognitionEngine(
                             engine.initialize(ctcPaths.recognitionModel, ctcPaths.dictionary)
                         }
                     }
+                    OcrModel.MANGA_OCR_CHARSPOT_V2_NANO -> MangaOcrCharspotEngine("v2-nano").also { engine ->
+                        val csPaths = modelStore.ensureCharspotV2Nano()
+                        engine.initialize(csPaths.recognitionModel, csPaths.vocab)
+                    }
+                    OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL -> MangaOcrCharspotEngine("v2-small").also { engine ->
+                        val csPaths = modelStore.ensureCharspotV2Small()
+                        engine.initialize(csPaths.recognitionModel, csPaths.vocab)
+                    }
                 }
                 // Load PaddleOCR-v6 det for the neural INPAINTER (free-text erase mask)
                 // when neural inpainting is active (BALANCE/QUALITY), or whenever
@@ -882,6 +890,7 @@ class RoiPageRecognitionEngine(
                     normalizationUnits = filteredDetections.size.toLong(),
                     model = when (localOcrEngine) {
                         is MangaOcrEngine -> TranslationTraceModel.MANGA_OCR
+                        is MangaOcrCharspotEngine -> TranslationTraceModel.CHARSPOT_OCR
                         is PaddleOcrV6SmallEngine -> TranslationTraceModel.PADDLE_OCR
                         else -> TranslationTraceModel.NONE
                     },
@@ -954,7 +963,17 @@ class RoiPageRecognitionEngine(
                             cropBitmap(bitmap, detection.bbox[0], detection.bbox[1], detection.bbox[2], detection.bbox[3])
                         }
                         val batchResults = try {
-                            engine.recognizeBatchWithConf(crops)
+                            if (engine is MangaOcrCharspotEngine) {
+                                crops.map { crop ->
+                                    if (MangaOcrCharspotEngine.shouldSplitLargeHorizontalBlock(crop.width, crop.height)) {
+                                        engine.recognizeLargeHorizontalBlock(crop, paddleDet)
+                                    } else {
+                                        engine.recognizeWithConf(crop)
+                                    }
+                                }
+                            } else {
+                                engine.recognizeBatchWithConf(crops)
+                            }
                         } catch (e: Exception) {
                             logcat(LogPriority.ERROR, e) { "Failed batch OCR recognition" }
                             emptyList()

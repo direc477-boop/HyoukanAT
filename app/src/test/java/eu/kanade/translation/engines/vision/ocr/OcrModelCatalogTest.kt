@@ -8,8 +8,10 @@ import tachiyomi.domain.translation.OcrModel
 class OcrModelCatalogTest {
 
     @Test
-    fun `japanese defaults to mangaocr with ctc as primary additional option`() {
+    fun `japanese defaults to charspot v2 small with nano mangaocr ctc paddleocr and mlkit`() {
         OcrModelCatalog.entriesFor(TextRecognizerLanguage.JAPANESE).map { it.model } shouldBe listOf(
+            OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL,
+            OcrModel.MANGA_OCR_CHARSPOT_V2_NANO,
             OcrModel.MANGAOCR,
             OcrModel.OCR_48PX_CTC,
             OcrModel.PADDLEOCR_V6_SMALL,
@@ -53,8 +55,8 @@ class OcrModelCatalogTest {
     }
 
     @Test
-    fun `defaultFor picks MangaOcr for Japanese and ML Kit otherwise`() {
-        OcrModelCatalog.defaultFor(TextRecognizerLanguage.JAPANESE) shouldBe OcrModel.MANGAOCR
+    fun `defaultFor picks CharSpot v2 Small for Japanese and ML Kit otherwise`() {
+        OcrModelCatalog.defaultFor(TextRecognizerLanguage.JAPANESE) shouldBe OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL
         OcrModelCatalog.defaultFor(TextRecognizerLanguage.CHINESE) shouldBe OcrModel.MLKIT
         OcrModelCatalog.defaultFor(TextRecognizerLanguage.KOREAN) shouldBe OcrModel.MLKIT
         OcrModelCatalog.defaultFor(TextRecognizerLanguage.ENGLISH) shouldBe OcrModel.MLKIT
@@ -78,10 +80,14 @@ class OcrModelCatalogTest {
     fun `labelsFor maps each supported model to its display label`() {
         val labels = OcrModelCatalog.labelsFor(TextRecognizerLanguage.JAPANESE)
 
+        labels[OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL] shouldBe "CharSpot v2 Small"
+        labels[OcrModel.MANGA_OCR_CHARSPOT_V2_NANO] shouldBe "CharSpot v2 Nano"
         labels[OcrModel.MANGAOCR] shouldBe "MangaOCR"
         labels[OcrModel.PADDLEOCR_V6_SMALL] shouldBe "PaddleOCR v6 small"
         labels[OcrModel.MLKIT] shouldBe "ML Kit"
-        // MangaOCR must NOT appear for a non-Japanese language.
+        // MangaOCR and CharSpot must NOT appear for a non-Japanese language.
         OcrModelCatalog.labelsFor(TextRecognizerLanguage.CHINESE).containsKey(OcrModel.MANGAOCR) shouldBe false
+        OcrModelCatalog.labelsFor(TextRecognizerLanguage.CHINESE).containsKey(OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL) shouldBe false
+        OcrModelCatalog.labelsFor(TextRecognizerLanguage.CHINESE).containsKey(OcrModel.MANGA_OCR_CHARSPOT_V2_NANO) shouldBe false
     }
 }

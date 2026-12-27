@@ -32,7 +32,14 @@ enum class GeminiThinkingMode { DISABLED, AUTO, LOW }
  * OCR backends used before translation. Stored separately from translator
  * engines because OCR reads the source page language, not the target language.
  */
-enum class OcrModel { MLKIT, MANGAOCR, PADDLEOCR_V6_SMALL, OCR_48PX_CTC }
+enum class OcrModel {
+    MLKIT,
+    MANGAOCR,
+    MANGA_OCR_CHARSPOT_V2_NANO,
+    MANGA_OCR_CHARSPOT_V2_SMALL,
+    PADDLEOCR_V6_SMALL,
+    OCR_48PX_CTC,
+}
 
 /**
  * Wire-route names for the PaddleOCR v6 ONNX fallback path (used only when the
@@ -353,7 +360,7 @@ class TranslationPreferences(
 
         fun defaultOcrModel(languageName: String): OcrModel {
             return when (languageName.uppercase()) {
-                "JAPANESE" -> OcrModel.MANGAOCR
+                "JAPANESE" -> OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL
                 else -> OcrModel.MLKIT
             }
         }

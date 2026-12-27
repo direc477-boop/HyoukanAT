@@ -44,6 +44,16 @@ object OcrModelCatalog {
             label = "MangaOCR",
             supportedLanguages = setOf(TextRecognizerLanguage.JAPANESE),
         ),
+        Entry(
+            model = OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL,
+            label = "CharSpot v2 Small",
+            supportedLanguages = setOf(TextRecognizerLanguage.JAPANESE),
+        ),
+        Entry(
+            model = OcrModel.MANGA_OCR_CHARSPOT_V2_NANO,
+            label = "CharSpot v2 Nano",
+            supportedLanguages = setOf(TextRecognizerLanguage.JAPANESE),
+        ),
     )
 
     fun entriesFor(language: TextRecognizerLanguage): List<Entry> {
@@ -62,7 +72,7 @@ object OcrModelCatalog {
 
     fun defaultFor(language: TextRecognizerLanguage): OcrModel {
         return when (language) {
-            TextRecognizerLanguage.JAPANESE -> OcrModel.MANGAOCR
+            TextRecognizerLanguage.JAPANESE -> OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL
             else -> OcrModel.MLKIT
         }
     }
@@ -99,9 +109,11 @@ object OcrModelCatalog {
     private fun priority(model: OcrModel, language: TextRecognizerLanguage): Int {
         return when {
             model == defaultFor(language) -> 0
-            model == OcrModel.OCR_48PX_CTC -> 1
-            model == OcrModel.PADDLEOCR_V6_SMALL -> 2
-            else -> 3
+            model == OcrModel.MANGA_OCR_CHARSPOT_V2_NANO -> 1
+            model == OcrModel.MANGAOCR -> 2
+            model == OcrModel.OCR_48PX_CTC -> 3
+            model == OcrModel.PADDLEOCR_V6_SMALL -> 4
+            else -> 5
         }
     }
 }

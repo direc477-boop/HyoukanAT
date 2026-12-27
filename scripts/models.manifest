@@ -56,6 +56,24 @@
       "source_url": "https://huggingface.co/ogkalu/manga-ocr-mobile/resolve/aa0d7d3199f5843f8f5d743f85b44098c8e3ac98/vocab.txt"
     },
     {
+      "path": "ocr/charspot-v2/charspot_v2_small.onnx",
+      "size_bytes": 41860935,
+      "sha256": "8b1c47c01ae7bdf3504f358a3e170b69bb1a7e2d93e7374391d7d71b8ac112c0",
+      "source_url": "https://huggingface.co/muscgab/manga-ocr-charspot-v2-small/resolve/5ff97a1180b7ba5f3d69ebdb61b145b4be9765f6/model_fast.onnx"
+    },
+    {
+      "path": "ocr/charspot-v2/charspot_v2_nano.onnx",
+      "size_bytes": 7821230,
+      "sha256": "32517d96e431a46f666a9ce57a7f183ebf3bbdd6f6f78eda414db06a32b7e3e8",
+      "source_url": "https://huggingface.co/muscgab/manga-ocr-charspot-v2-nano/resolve/b9cedc1046a389982740636bd3e68370cd9fc3c2/model.onnx"
+    },
+    {
+      "path": "ocr/charspot-v2/vocab.json",
+      "size_bytes": 62244,
+      "sha256": "9f72fc7852b1432bcb61b3b94b2e4cd8abef52b01e9051550a6a3070e2b314d5",
+      "source_url": "https://huggingface.co/muscgab/manga-ocr-charspot-v2-small/resolve/5ff97a1180b7ba5f3d69ebdb61b145b4be9765f6/vocab.json"
+    },
+    {
       "path": "ocr/paddle-v6-small/inference.onnx",
       "size_bytes": 10632516,
       "sha256": "bdb358216a4715494a7eab1932a2e10b340231320f846c21cb5d1f9df7c2df8c",

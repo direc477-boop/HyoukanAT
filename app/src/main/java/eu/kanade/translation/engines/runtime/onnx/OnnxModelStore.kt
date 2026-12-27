@@ -58,6 +58,11 @@ data class Ocr48pxCtcPaths(
     val dictionary: File,
 )
 
+data class CharspotV2Paths(
+    val recognitionModel: File,
+    val vocab: File,
+)
+
 @Keep
 data class Ocr48pxCtcLiteRtPaths(
     val recognitionModelsByWidth: Map<Int, File>,
@@ -250,6 +255,32 @@ class OnnxModelStore(private val context: Context) {
                 dir,
                 "alphabet-all-v5.txt",
                 "models/ocr/ocr-48px-ctc/alphabet-all-v5.txt",
+            ),
+        )
+    }
+
+    fun charspotV2AssetsAvailable(modelFileName: String): Boolean {
+        val dir = File(modelsDir, "charspot-v2")
+        val onDisk = File(dir, modelFileName).exists() && File(dir, "vocab.json").exists()
+        return onDisk || (isAssetPresent("models/ocr/charspot-v2/$modelFileName") && isAssetPresent("models/ocr/charspot-v2/vocab.json"))
+    }
+
+    fun ensureCharspotV2Nano(): CharspotV2Paths = ensureCharspotV2("charspot_v2_nano.onnx")
+
+    fun ensureCharspotV2Small(): CharspotV2Paths = ensureCharspotV2("charspot_v2_small.onnx")
+
+    private fun ensureCharspotV2(modelFileName: String): CharspotV2Paths {
+        val dir = File(modelsDir, "charspot-v2").also { if (!it.exists()) it.mkdirs() }
+        return CharspotV2Paths(
+            recognitionModel = copyIfNeeded(
+                dir,
+                modelFileName,
+                "models/ocr/charspot-v2/$modelFileName",
+            ),
+            vocab = copyIfNeeded(
+                dir,
+                "vocab.json",
+                "models/ocr/charspot-v2/vocab.json",
             ),
         )
     }

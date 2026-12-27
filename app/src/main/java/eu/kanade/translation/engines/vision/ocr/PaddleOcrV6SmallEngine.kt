@@ -727,7 +727,6 @@ private class PaddleOcrV6LiteRtRunner(
     private var gpuActive: Boolean = false
     private val inputFloats: FloatArray = FloatArray(1 * PaddleOcrV6SmallEngine.RECOGNITION_HEIGHT * expectedWidth * 3)
     private val timeSteps: Int = expectedWidth / 8
-    private val classCount: Int = 18710
 
     var executionProviderLabel: String = "litert_uninitialized"
         private set
@@ -801,6 +800,11 @@ private class PaddleOcrV6LiteRtRunner(
 
         val decodeStart = System.nanoTime()
         val outputFloats = outBuf.readFloat()
+        val classCount = if (timeSteps > 0 && outputFloats.size % timeSteps == 0) {
+            outputFloats.size / timeSteps
+        } else {
+            dictionary.size + 2
+        }
         val (indices, probabilities) = PaddleCtcDecoder.argmaxWithProbs(
             outputFloats,
             timeSteps,

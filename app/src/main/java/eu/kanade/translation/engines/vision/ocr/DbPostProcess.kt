@@ -61,11 +61,11 @@ data class TextLine(
  */
 object DbPostProcess {
 
-    /** Default thresholds — match PP-OCRv6_manga v0.2 reference pipeline. */
+    /** Default thresholds — match PP-OCRv6_manga v0.3 reference pipeline. */
     object Defaults {
         const val THRESH = 0.15f
         const val BOX_THRESH = 0.25f
-        const val UNCLIP_RATIO = 1.4f
+        const val UNCLIP_RATIO = 1.5f
         const val MAX_CANDIDATES = 3000
     }
 

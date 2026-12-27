@@ -14,6 +14,12 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 All notable changes since the fork merge of **[Houri](https://github.com/PineappleTwilight/komikku-pineapple)** (`v1.25.3`) and **[TachiyomiATVibe](https://github.com/KimreneOuk/TachiyomiATVibe)**.
 
+### [2026-12-27] — PP-OCRv6_manga v0.3 Upgrade (ONNX + LiteRT FP16)
+#### Changed
+- **Upgraded `PP-OCRv6_manga` from v0.2 → v0.3** (`Kellenok/PP-OCRv6_manga` @ `d6583899`, Apache-2.0): updated `det/inference.onnx` (FP32), `inference.onnx` (FP16), `PP-OCRv6_small_rec.txt` (expanded to 19,053 symbols / 100% JIS X 0208 Level 1 & 2, +345 rare kanji), and all 6 LiteRT FP16 models (`manga_det_960_fp16.tflite` + `manga_rec_{160,320,480,640,1600}_fp16.tflite`, cosine similarity ≥ 0.999968 and 1.000 top-1 frame agreement vs FP32 ONNX) via new reproducible converter `scripts/converters/convert_paddle_v6_litert.py`.
+- **`PaddleOcrV6SmallEngine` (`PaddleOcrV6LiteRtRunner`)**: replaced hardcoded `classCount = 18710` with dynamic derivation from the LiteRT output tensor (`outputFloats.size / timeSteps`, supporting v0.3's 19,055 classes and future dictionaries).
+- **`DbPostProcess` & `OnnxModelStore`**: updated default `UNCLIP_RATIO` to `1.5f` (matching v0.3 reference) and bumped `MODEL_ASSET_VERSION` to `ppocrv6-manga-v0.3-2026-12-27`.
+
 ### [2026-12-27] — Spanning Strip Suppression, Stacked Bubble Layout Fix & CharSpot v2 Post-Processing (`81ac380`)
 #### Fixed
 - **Spurious vertical spanning-strip suppression (`BoxGeometry`, `OcrBlockDeduplication`)**: added `BoxGeometry.findSpanningStripContainerIndices` to drop extreme-aspect-ratio detector strips (`AR >= 5.0`, length `>= 350 px`) that cut across ≥ 2 distinct speech bubbles, eliminating ghost overlapping text and cross-panel over-erasure while keeping legitimate isolated vertical bubbles intact.

@@ -30,17 +30,17 @@ import kotlin.math.round
 import kotlin.math.sqrt
 
 /**
- * PP-OCRv6_manga v0.2 FP16 **detection** ONNX engine.
+ * PP-OCRv6_manga v0.3 **detection** ONNX/LiteRT engine.
  *
  * Runs the DB (Differentiable Binarization) text-line detector on a bitmap
  * and returns the text-line boxes in crop pixel coordinates.
  *
- * Implements the reference PP-OCRv6_manga pipeline:
+ * Implements the reference PP-OCRv6_manga v0.3 pipeline:
  *  - PreProcess: Dynamic resizing to longest side 960 (rounded to multiples of 32, min 32),
  *    area-based resizing for aspect ratios > 2:1 (pixel budget of 3:4 page at 960),
  *    ImageNet mean/std normalize (RGB), NCHW.
- *  - Model: manga_det_v0.2_fp16.onnx
- *  - PostProcess: DbPostProcess (thresh=0.15, box_thresh=0.25, unclip_ratio=1.4).
+ *  - Model: manga_det.onnx (v0.3) / manga_det_960_fp16.tflite
+ *  - PostProcess: DbPostProcess (thresh=0.15, box_thresh=0.25, unclip_ratio=1.5).
  */
 @Keep
 data class PaddleOcrV6DetTiming(
@@ -745,7 +745,7 @@ class PaddleOcrV6DetEngine : Closeable {
         private const val INPUT_ROW_ELEMENTS = MAX_DET_SIZE * CHANNELS
         private const val DEFAULT_LITERT_CPU_THREADS = 4
 
-        // ImageNet normalize (RGB) from PP-OCRv6_manga v0.2
+        // ImageNet normalize (RGB) from PP-OCRv6_manga v0.3
         private const val MEAN_R = 0.485f
         private const val MEAN_G = 0.456f
         private const val MEAN_B = 0.406f

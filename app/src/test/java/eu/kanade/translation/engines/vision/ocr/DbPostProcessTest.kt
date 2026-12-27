@@ -43,13 +43,13 @@ class DbPostProcessTest {
     }
 
     @Test
-    fun `single high-prob rectangle with default unclip 1_4 expands bbox`() {
-        // 6x3 rectangle in the middle: area = 18, perimeter = 18, offset = round(18 * 1.4 / 18) = 1
+    fun `single high-prob rectangle with default unclip 1_5 expands bbox`() {
+        // 6x3 rectangle in the middle: area = 18, perimeter = 18, offset = round(18 * 1.5 / 18) = 2
         val map = probMapWith(intArrayOf(5, 4, 10, 6), boxProb = 0.9f)
         val lines = DbPostProcess.detectLines(map, width, height)
         lines shouldHaveSize 1
         val b = lines[0].bbox
-        b.toList() shouldBe listOf(4, 3, 11, 7)
+        b.toList() shouldBe listOf(3, 2, 12, 8)
     }
 
     @Test

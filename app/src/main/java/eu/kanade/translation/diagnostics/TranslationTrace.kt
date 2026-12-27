@@ -151,7 +151,6 @@ enum class TranslationTraceProvider : TraceToken {
 enum class TranslationTraceModel : TraceToken {
     BUBBLE_SEGMENTER,
     PAGE_DETECTOR,
-    MANGA_OCR,
     CHARSPOT_OCR,
     PADDLE_OCR,
     AOT_GAN,

@@ -14,6 +14,12 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 All notable changes since the fork merge of **[Houri](https://github.com/PineappleTwilight/komikku-pineapple)** (`v1.25.3`) and **[TachiyomiATVibe](https://github.com/KimreneOuk/TachiyomiATVibe)**.
 
+### [2026-12-27] — Remove MangaOCR Mobile & Enforce CharSpot v2 Small as Japanese Default
+#### Removed
+- **MangaOCR Mobile (`ogkalu/manga-ocr-mobile`, ~64.7 MB)**: removed `MangaOcrEngine`, `MangaOcrHallucinationDetector`, `OcrModel.MANGAOCR`, `TranslationTraceModel.MANGA_OCR`, `ocr/{encoder,decoder_init,decoder_step}.onnx` + `ocr/vocab.txt` from `scripts/models.manifest` and bundled assets, and legacy MangaOCR UI/proguard/test entries.
+#### Changed
+- **Japanese default OCR (`OcrModelCatalog`, `TranslationPreferences`, `HardwareAutoProfiler`)**: **CharSpot v2 Small** (`OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL`) is now the sole default Japanese OCR across preferences, catalog, and `HardwareAutoProfiler.applyTierPreset`. Existing user preferences pointing to `MANGAOCR` automatically fall back to `MANGA_OCR_CHARSPOT_V2_SMALL` via `PreferenceStore.getEnum`.
+
 ### [2026-12-27] — PP-OCRv6_manga v0.3 Upgrade (ONNX + LiteRT FP16)
 #### Changed
 - **Upgraded `PP-OCRv6_manga` from v0.2 → v0.3** (`Kellenok/PP-OCRv6_manga` @ `d6583899`, Apache-2.0): updated `det/inference.onnx` (FP32), `inference.onnx` (FP16), `PP-OCRv6_small_rec.txt` (expanded to 19,053 symbols / 100% JIS X 0208 Level 1 & 2, +345 rare kanji), and all 6 LiteRT FP16 models (`manga_det_960_fp16.tflite` + `manga_rec_{160,320,480,640,1600}_fp16.tflite`, cosine similarity ≥ 0.999968 and 1.000 top-1 frame agreement vs FP32 ONNX) via new reproducible converter `scripts/converters/convert_paddle_v6_litert.py`.

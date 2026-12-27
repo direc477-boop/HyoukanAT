@@ -34,7 +34,6 @@ enum class GeminiThinkingMode { DISABLED, AUTO, LOW }
  */
 enum class OcrModel {
     MLKIT,
-    MANGAOCR,
     MANGA_OCR_CHARSPOT_V2_NANO,
     MANGA_OCR_CHARSPOT_V2_SMALL,
     PADDLEOCR_V6_SMALL,

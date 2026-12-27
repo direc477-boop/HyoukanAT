@@ -9,7 +9,7 @@ The root application source code license is in [LICENSE](LICENSE) (Apache Licens
 
 ---
 
-## 1. Machine-Learning Model Weights (Default Build — 29 Core + Denoising/Upscaling Assets)
+## 1. Machine-Learning Model Weights (Default Build — 25 Core + Denoising/Upscaling Assets)
 
 | Asset file (`app/src/main/assets/models/...`) | SHA-256 | Provenance and license status |
 | --- | --- | --- |
@@ -23,10 +23,6 @@ The root application source code license is in [LICENSE](LICENSE) (Apache Licens
 | `ocr/charspot-v2/charspot_v2_small.onnx` | `8b1c47c01ae7bdf3504f358a3e170b69bb1a7e2d93e7374391d7d71b8ac112c0` | Pinned `muscgab/manga-ocr-charspot-v2-small` (`model_fast.onnx`). Apache-2.0 declared upstream. |
 | `ocr/charspot-v2/charspot_v2_nano.onnx` | `32517d96e431a46f666a9ce57a7f183ebf3bbdd6f6f78eda414db06a32b7e3e8` | Pinned `muscgab/manga-ocr-charspot-v2-nano` (`model.onnx`). Apache-2.0 declared upstream. |
 | `ocr/charspot-v2/vocab.json` | `9f72fc7852b1432bcb61b3b94b2e4cd8abef52b01e9051550a6a3070e2b314d5` | Pinned `muscgab/manga-ocr-charspot-v2-small` vocabulary (`vocab.json`). Apache-2.0 declared upstream. |
-| `ocr/encoder.onnx` | `d1fb455a07c1508cc56a4f4e15e2ed74aca9a4d78fd220ecc0ff39625d67e1b3` | Pinned `ogkalu/manga-ocr-mobile` split export (lineage: `kha-white/manga-ocr`). Apache-2.0 declared upstream. |
-| `ocr/decoder_init.onnx` | `612f97e22848620fb36fcac611467689cb4213d91f2d84f6a19042ad57d475f1` | Pinned `ogkalu/manga-ocr-mobile` split export. Apache-2.0 declared upstream. |
-| `ocr/decoder_step.onnx` | `a244b814a3a669190f9eae737960997633597cfa055fa186347e872bee834bc9` | Pinned `ogkalu/manga-ocr-mobile` split export. Apache-2.0 declared upstream. |
-| `ocr/vocab.txt` | `879d9a69df070dbdf143f64bb3daf73d367741980f18a2f6d08a12e68a598a11` | Pinned `ogkalu/manga-ocr-mobile` vocabulary. Apache-2.0 declared upstream. |
 | `ocr/ocr-48px-ctc/mit48pxctc_ocr_int8.onnx` | `d93b300ae032f1ee747db8322d7d6e5d05d15f7dc8c29f4d88fc9bc6cad9afa6` | Converted via `scripts/converters/convert_ocr48px_int8.py` from `banned404/mit48pxctc-ocr-onnx` (`mit48pxctc_ocr.onnx`, lineage: `zyddnys/manga-image-translator`, GPL-3.0 code). **Checkpoint redistribution grant unverified.** |
 | `ocr/ocr-48px-ctc/alphabet-all-v5.txt` | `c1295ae1962e69e35b5b225a0405d1f3432e368c9941d23bfd3acda12654da33` | Character dictionary paired with `mit48pxctc_ocr_int8.onnx` from `banned404/mit48pxctc-ocr-onnx`. |
 | `ocr/paddle-v6-small/inference.onnx` | `ecf4156045b2e87d45158768852afeb210c5f2e8fc4dbfdb4bb4e5836b136c8d` | Pinned `Kellenok/PP-OCRv6_manga` v0.3 FP16 recognition model. Apache-2.0 declared upstream. |

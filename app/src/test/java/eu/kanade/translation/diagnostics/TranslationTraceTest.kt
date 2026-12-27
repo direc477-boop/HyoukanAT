@@ -72,7 +72,7 @@ class TranslationTraceTest {
                     TranslationTrace.beginStage(
                         TranslationTraceStage.OCR,
                         provider = TranslationTraceProvider.CPU,
-                        model = TranslationTraceModel.MANGA_OCR,
+                        model = TranslationTraceModel.CHARSPOT_OCR,
                     ).close()
                 }.join()
                 observed.await() shouldBe "${run.identity.sid}|${run.identity.rid}"

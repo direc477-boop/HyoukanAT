@@ -40,11 +40,6 @@ object OcrModelCatalog {
             supportedLanguages = emptySet(),
         ),
         Entry(
-            model = OcrModel.MANGAOCR,
-            label = "MangaOCR",
-            supportedLanguages = setOf(TextRecognizerLanguage.JAPANESE),
-        ),
-        Entry(
             model = OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL,
             label = "CharSpot v2 Small",
             supportedLanguages = setOf(TextRecognizerLanguage.JAPANESE),
@@ -110,10 +105,9 @@ object OcrModelCatalog {
         return when {
             model == defaultFor(language) -> 0
             model == OcrModel.MANGA_OCR_CHARSPOT_V2_NANO -> 1
-            model == OcrModel.MANGAOCR -> 2
-            model == OcrModel.OCR_48PX_CTC -> 3
-            model == OcrModel.PADDLEOCR_V6_SMALL -> 4
-            else -> 5
+            model == OcrModel.OCR_48PX_CTC -> 2
+            model == OcrModel.PADDLEOCR_V6_SMALL -> 3
+            else -> 4
         }
     }
 }

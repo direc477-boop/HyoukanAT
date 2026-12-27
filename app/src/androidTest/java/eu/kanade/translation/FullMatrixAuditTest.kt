@@ -284,7 +284,7 @@ class FullMatrixAuditTest {
             val mangaOcrEngine = RoiPageRecognitionEngine(
                 context = context,
                 language = TextRecognizerLanguage.JAPANESE,
-                ocrModel = OcrModel.MANGAOCR,
+                ocrModel = OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL,
                 inpaintingMode = InpaintingMode.FAST,
                 neuralInpaintModel = NeuralInpaintModel.AOT_GAN,
             )

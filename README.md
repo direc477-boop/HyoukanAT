@@ -41,7 +41,6 @@ This independent fork is not affiliated with or endorsed by Houri, TachiyomiATVi
   - Fuses RT-DETR detections with NPU **YOLO11 bubble masks** and **PaddleOCR text lines**, respecting **panel** and **bubble** boundaries to prevent cross-panel over-merging while filtering isolated single-line SFX noise.
 - **Multi-Engine OCR** (`OcrModelCatalog`):
   - **CharSpot v2 Small & Nano** (`muscgab/manga-ocr-charspot`, Apache-2.0, ONNX CPU): **CharSpot v2 Small** (`model_fast.onnx`, 41.9 MB) is the **default OCR for Japanese**, paired with **CharSpot v2 Nano** (`model.onnx`, 7.8 MB) as a faster lightweight option. Includes on-disk ORT optimized graph caching, confidence filtering, mild unsharp mask on downscaled crops, large horizontal paragraph splitting, background ASCII noise filtering, and Japanese manga dakuten/heart normalization.
-  - **MangaOCR** (ONNX CPU, Japanese alternative)
   - **OCR 48px CTC** (ONNX INT8 CPU with `+24 px` right-edge padding to prevent trailing character clipping + optional **LiteRT FP16 CPU `litert_xnnpack`** static-width buckets `192/384/768/1536` via `scripts/converters/convert_ocr48px_litert.py`). Available across all 12 OCR languages (`alphabet-all-v5.txt`, 19,264 tokens).
   - **PaddleOCR v6 small** (LiteRT GPU across 5 width buckets 160–1600 + ONNX fallback with R8 ProGuard protection for `PaddleOcrV6BatchExecutor`; supports Chinese, Japanese, and English)
   - **ML Kit OCR** (default across all non-Japanese languages)
@@ -70,8 +69,7 @@ This independent fork is not affiliated with or endorsed by Houri, TachiyomiATVi
 | **Panel Detection** | `panel_detector_fp16.tflite` (YOLO) | **LiteRT NPU** (Qualcomm / MediaTek) | `manga_panel_detector_int8.onnx` |
 | **Bubble Segmentation** | `bubble_segmenter_fp16.tflite` (YOLO11-seg) | **LiteRT NPU** (Qualcomm / MediaTek) | `manga109_bubble_int8.onnx` |
 | **Text Line Detection** | `manga_det_960_fp16.tflite` (PaddleDet) | **LiteRT NPU** (Qualcomm / MediaTek) | `det/inference.onnx` (`CPU_XNNPACK`) |
-| **OCR (JP Default)** | `charspot_v2_small.onnx` / `charspot_v2_nano.onnx` + `vocab.json` (CharSpot v2) | ONNX CPU (ORT disk cache) | `MangaOCR` (`encoder/decoder_*.onnx`) |
-| **OCR (JP Alt)** | `encoder.onnx` + `decoder_init/step.onnx` (MangaOCR) | ONNX CPU | — |
+| **OCR (JP Default)** | `charspot_v2_small.onnx` / `charspot_v2_nano.onnx` + `vocab.json` (CharSpot v2) | ONNX CPU (ORT disk cache) | — |
 | **OCR (Multi-lang)** | `manga_rec_{160..1600}_fp16.tflite` (PaddleOCR v6) | LiteRT GPU | `inference.onnx` (ONNX CPU) |
 | **OCR (Alt / Secondary)** | `mit48pxctc_ocr_int8.onnx` / ML Kit OCR | ONNX CPU (`+24 px` pad) / ML Kit | Optional LiteRT FP16 CPU (`models/ocr-48px-ctc/litert/`) |
 | **Inpainting** | `manga_lama_fused_fp16.tflite` / `aot_512_regen_gap_fp16.tflite` | LiteRT GPU + flat bypass | LiteRT CPU → Classical `FAST` |
@@ -100,7 +98,6 @@ Measured on-device on a **Redmi Note 13 Pro 5G** (`Xiaomi 2312DRA50G`, **Snapdra
 | **CharSpot v2 Nano (JP)** | ONNX CPU (40-page JP avg: normal / dense 10–28 blk) | ~0.31 s / ~1.04 s |
 | **CharSpot v2 Small (JP Default)** | ONNX CPU (`model_fast.onnx`, 40-page JP avg: normal / dense) | ~0.44 s / ~1.32 s |
 | **PaddleOCR v6 Recognition (EN / JP / ZH)** | LiteRT GPU (`litert_gpu_delegate`, 30-page trilingual avg) | ~1.17 – 1.55 s |
-| **MangaOCR Recognition (JP)** | ONNX CPU (40-page JP avg / dense 10-page avg) | ~1.04 s / ~2.61 s |
 | **OCR 48px CTC INT8 (ZH / EN / JP)** | ONNX CPU (`+24 px` pad, 30-page trilingual avg) | ~5.39 – 10.17 s |
 | **Manga Colorization W8A8 (512×768)** | **LiteRT NPU** (`litert_npu_qualcomm`, 30-page avg) | ~1.13 – 1.23 s |
 | **Inpainting — Classical `FAST`** | CPU (`BubbleMedianDiffusion` + Telea) | ~2.86 s |

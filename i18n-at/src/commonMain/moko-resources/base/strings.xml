@@ -256,7 +256,6 @@
     <string name="reader_translation_engine_ai">AI powered</string>
     <string name="reader_translation_floater_summary">Hold the handle to peek at the original page</string>
     <string name="reader_translation_ocr_paddle_summary">Fast on-device</string>
-    <string name="reader_translation_ocr_mangaocr_summary">High-accuracy Japanese</string>
     <string name="reader_translation_ocr_mlkit_summary">Universal Latin/CJK</string>
     <string name="reader_translation_deepl_api_key">DeepL API key</string>
     <string name="reader_translation_engine_fumeto_summary">On-device Japanese→English model (CPU, page context)</string>

@@ -80,7 +80,7 @@ class TranslationPipelineDiagnosticsTest {
             val span = run.beginStage(
                 TranslationTraceStage.OCR,
                 provider = TranslationTraceProvider.CPU,
-                model = TranslationTraceModel.MANGA_OCR,
+                model = TranslationTraceModel.CHARSPOT_OCR,
                 items = 3,
             )
             clock.advanceMs(5)
@@ -123,12 +123,12 @@ class TranslationPipelineDiagnosticsTest {
             // stage_start
             "schema=translation_trace_v1 event=stage_start $runIdentity pageIndex=0" +
                 " lane=native stage=ocr queueMs=0 durationMs=0 totalMs=0" +
-                " provider=cpu model=manga_ocr items=3 outcome=started lag=false" +
+                " provider=cpu model=charspot_ocr items=3 outcome=started lag=false" +
                 " budgetMs=2000 errorType=none errorCode=none",
             // stage_end
             "schema=translation_trace_v1 event=stage_end $runIdentity pageIndex=0" +
                 " lane=native stage=ocr queueMs=0 durationMs=5 totalMs=5" +
-                " provider=cpu model=manga_ocr items=3 outcome=success lag=false" +
+                " provider=cpu model=charspot_ocr items=3 outcome=success lag=false" +
                 " budgetMs=2000 errorType=none errorCode=none",
             // run_end
             "schema=translation_trace_v1 event=run_end $runIdentity pageIndex=0" +

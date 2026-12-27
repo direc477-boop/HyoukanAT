@@ -56,11 +56,6 @@ internal fun ocrModelOptions(): List<SelectorOption<OcrModel>> = listOf(
         subtitle = "Manga CJK/EN CTC (sin bucles)",
     ),
     SelectorOption(
-        value = OcrModel.MANGAOCR,
-        label = "Manga-OCR",
-        subtitle = stringResource(ATMR.strings.reader_translation_ocr_mangaocr_summary),
-    ),
-    SelectorOption(
         value = OcrModel.MLKIT,
         label = "Google MLKit",
         subtitle = stringResource(ATMR.strings.reader_translation_ocr_mlkit_summary),

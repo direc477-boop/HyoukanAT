@@ -13,10 +13,6 @@ import java.io.InputStream
 @Keep
 data class ModelPaths(
     val detectorModel: File,
-    val ocrEncoder: File,
-    val ocrDecoderInit: File,
-    val ocrDecoderStep: File,
-    val ocrVocab: File,
     val inpaintModel: File?,
     /** Fixed-shape AOT variant; kept optional until its corpus gate is passed. */
     val inpaint512Model: File?,
@@ -89,9 +85,6 @@ data class LiteRtVisionPaths(
     val pageTextDetector: File?,
     val panelDetector: File?,
     val bubbleSegmenter: File?,
-    val ocrEncoder: File?,
-    val ocrDecoderInit: File?,
-    val ocrDecoderStep: File?,
 )
 
 /**
@@ -127,13 +120,7 @@ class OnnxModelStore(private val context: Context) {
 
     fun modelsAvailable(): Boolean {
         val dir = modelsDir
-        return listOf(
-            "detector.onnx",
-            "encoder.onnx",
-            "decoder_init.onnx",
-            "decoder_step.onnx",
-            "vocab.txt",
-        ).all { File(dir, it).exists() }
+        return File(dir, "detector.onnx").exists()
     }
 
     fun assetsAvailable(): Boolean {
@@ -149,10 +136,6 @@ class OnnxModelStore(private val context: Context) {
     suspend fun ensureModels(): ModelPaths {
         val dir = modelsDir
         val detectorFile = copyIfNeeded(dir, "detector.onnx", "models/detection/detector-v4-s_int8.onnx")
-        val encoderFile = copyIfNeeded(dir, "encoder.onnx", "models/ocr/encoder.onnx")
-        val decoderInitFile = copyIfNeeded(dir, "decoder_init.onnx", "models/ocr/decoder_init.onnx")
-        val decoderStepFile = copyIfNeeded(dir, "decoder_step.onnx", "models/ocr/decoder_step.onnx")
-        val vocabFile = copyIfNeeded(dir, "vocab.txt", "models/ocr/vocab.txt")
 
         val inpaintFile = copyOptionalIfPresent(dir, "aot.onnx", "models/inpainting/aot.onnx")
         val inpaint512File = copyOptionalIfPresent(dir, "aot-512.onnx", "models/inpainting/aot-512.onnx")
@@ -177,10 +160,6 @@ class OnnxModelStore(private val context: Context) {
 
         return ModelPaths(
             detectorModel = detectorFile,
-            ocrEncoder = encoderFile,
-            ocrDecoderInit = decoderInitFile,
-            ocrDecoderStep = decoderStepFile,
-            ocrVocab = vocabFile,
             inpaintModel = inpaintFile,
             inpaint512Model = inpaint512File,
             panelDetectorModel = panelDetectorFile,
@@ -470,8 +449,7 @@ class OnnxModelStore(private val context: Context) {
         return onDisk ||
             try {
                 context.assets.list("models/detection/litert")?.isNotEmpty() == true ||
-                    context.assets.list("models/segmentation/litert")?.isNotEmpty() == true ||
-                    context.assets.list("models/ocr/litert")?.isNotEmpty() == true
+                    context.assets.list("models/segmentation/litert")?.isNotEmpty() == true
             } catch (_: Exception) {
                 false
             }
@@ -488,9 +466,6 @@ class OnnxModelStore(private val context: Context) {
                 ?: copy("models/detection/litert/panel_detector_fp32.tflite"),
             bubbleSegmenter = copy("models/segmentation/litert/bubble_segmenter_fp16.tflite")
                 ?: copy("models/segmentation/litert/bubble_segmenter_fp32.tflite"),
-            ocrEncoder = copy("models/ocr/litert/ocr_encoder_fp32.tflite"),
-            ocrDecoderInit = copy("models/ocr/litert/ocr_decoder_init_fp32.tflite"),
-            ocrDecoderStep = copy("models/ocr/litert/ocr_decoder_step_fp32.tflite"),
         )
     }
 

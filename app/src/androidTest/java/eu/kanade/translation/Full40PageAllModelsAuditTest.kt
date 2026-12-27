@@ -548,12 +548,12 @@ class Full40PageAllModelsAuditTest {
         runRoiOcrPhase("mlkit_ocr", OcrModel.MLKIT, metricsByLang, context)
         // 2D: OCR 48px CTC ONNX
         runRoiOcrPhase("ocr48px_onnx", OcrModel.OCR_48PX_CTC, metricsByLang, context)
-        // 2E: MangaOCR ONNX (Japanese pages)
+        // 2E: CharSpot v2 Small ONNX (Japanese pages)
         val jaMetrics = metricsByLang[TextRecognizerLanguage.JAPANESE].orEmpty()
         if (jaMetrics.isNotEmpty()) {
             runRoiOcrPhase(
-                "mangaOcr_onnx",
-                OcrModel.MANGAOCR,
+                "charspot_v2_small_onnx",
+                OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL,
                 mapOf(TextRecognizerLanguage.JAPANESE to jaMetrics),
                 context,
             )
@@ -854,7 +854,7 @@ class Full40PageAllModelsAuditTest {
                         res.provider = engine.lastProvider
                         res.pssMb = currentPssMb()
                         res.texts = page.blocks.map { it.text }
-                        if (ocrModel == OcrModel.MANGAOCR) {
+                        if (ocrModel == OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL) {
                             m.basePage = page
                         }
                     } catch (t: Throwable) {

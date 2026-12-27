@@ -32,30 +32,6 @@
       "source_url": "https://github.com/KimreneOuk/TachiyomiATVibe/releases/download/inpainting-fp16-v1/aot_512_regen_gap_fp16.tflite"
     },
     {
-      "path": "ocr/decoder_init.onnx",
-      "size_bytes": 24875052,
-      "sha256": "612f97e22848620fb36fcac611467689cb4213d91f2d84f6a19042ad57d475f1",
-      "source_url": "https://huggingface.co/ogkalu/manga-ocr-mobile/resolve/aa0d7d3199f5843f8f5d743f85b44098c8e3ac98/decoder_init.onnx"
-    },
-    {
-      "path": "ocr/decoder_step.onnx",
-      "size_bytes": 22776797,
-      "sha256": "a244b814a3a669190f9eae737960997633597cfa055fa186347e872bee834bc9",
-      "source_url": "https://huggingface.co/ogkalu/manga-ocr-mobile/resolve/aa0d7d3199f5843f8f5d743f85b44098c8e3ac98/decoder_step.onnx"
-    },
-    {
-      "path": "ocr/encoder.onnx",
-      "size_bytes": 17070003,
-      "sha256": "d1fb455a07c1508cc56a4f4e15e2ed74aca9a4d78fd220ecc0ff39625d67e1b3",
-      "source_url": "https://huggingface.co/ogkalu/manga-ocr-mobile/resolve/aa0d7d3199f5843f8f5d743f85b44098c8e3ac98/encoder.onnx"
-    },
-    {
-      "path": "ocr/vocab.txt",
-      "size_bytes": 37193,
-      "sha256": "879d9a69df070dbdf143f64bb3daf73d367741980f18a2f6d08a12e68a598a11",
-      "source_url": "https://huggingface.co/ogkalu/manga-ocr-mobile/resolve/aa0d7d3199f5843f8f5d743f85b44098c8e3ac98/vocab.txt"
-    },
-    {
       "path": "ocr/charspot-v2/charspot_v2_small.onnx",
       "size_bytes": 41860935,
       "sha256": "8b1c47c01ae7bdf3504f358a3e170b69bb1a7e2d93e7374391d7d71b8ac112c0",

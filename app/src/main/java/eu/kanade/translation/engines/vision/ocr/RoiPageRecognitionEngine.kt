@@ -26,7 +26,6 @@ import eu.kanade.translation.engines.vision.detection.DetectionFusion
 import eu.kanade.translation.engines.vision.detection.OnnxPageTextDetector
 import eu.kanade.translation.engines.vision.detection.OnnxPanelDetector
 import eu.kanade.translation.engines.vision.detection.PanelAssignment
-import eu.kanade.translation.engines.vision.ocr.MangaOcrEngine
 import eu.kanade.translation.engines.vision.ocr.MlKitRoiOcrEngine
 import eu.kanade.translation.engines.vision.ocr.OcrTextFilter
 import eu.kanade.translation.engines.vision.ocr.PaddleOcrV6DetEngine
@@ -393,18 +392,6 @@ class RoiPageRecognitionEngine(
                     }
                 }
                 roiOcrEngine = when (ocrModel) {
-                    OcrModel.MANGAOCR -> MangaOcrEngine().also { engine ->
-                        val liteRtEncoder = liteRtVision?.ocrEncoder
-                        val liteRtInit = liteRtVision?.ocrDecoderInit
-                        val liteRtStep = liteRtVision?.ocrDecoderStep
-                        if (liteRtEncoder != null && liteRtInit != null && liteRtStep != null) {
-                            engine.initializeLiteRt(liteRtEncoder, liteRtInit, liteRtStep, paths.ocrVocab) {
-                                engine.initialize(paths.ocrEncoder, paths.ocrDecoderInit, paths.ocrDecoderStep, paths.ocrVocab)
-                            }
-                        } else {
-                            engine.initialize(paths.ocrEncoder, paths.ocrDecoderInit, paths.ocrDecoderStep, paths.ocrVocab)
-                        }
-                    }
                     OcrModel.PADDLEOCR_V6_SMALL -> PaddleOcrV6SmallEngine().also { engine ->
                         val paddlePaths = modelStore.ensurePaddleOcrV6Small()
                         val activation = PaddleOcrBatchActivationPolicy.currentPinnedB1(
@@ -889,7 +876,6 @@ class RoiPageRecognitionEngine(
                     provider = TranslationPipelineDiagnostics.providerFromLabel(localOcrEngine.executionProviderLabel),
                     normalizationUnits = filteredDetections.size.toLong(),
                     model = when (localOcrEngine) {
-                        is MangaOcrEngine -> TranslationTraceModel.MANGA_OCR
                         is MangaOcrCharspotEngine -> TranslationTraceModel.CHARSPOT_OCR
                         is PaddleOcrV6SmallEngine -> TranslationTraceModel.PADDLE_OCR
                         else -> TranslationTraceModel.NONE
@@ -938,23 +924,7 @@ class RoiPageRecognitionEngine(
                 }
                 if (!engine.prefersHorizontalText) {
                     if (closed) throw IllegalStateException("ONNX recognition engine closed before batch OCR")
-                    val useMangaOcrHybrid = engine is MangaOcrEngine && language == TextRecognizerLanguage.JAPANESE
-                    val fallbackCoordinator = if (useMangaOcrHybrid) ensureHybridPaddleFallback() else null
-                    val preRoutedToPaddle = mutableListOf<Int>()
-                    val primaryBatchIndices = mutableListOf<Int>()
-                    for (i in filteredDetections.indices) {
-                        val det = filteredDetections[i]
-                        val boxW = (det.bbox[2] - det.bbox[0]).toFloat()
-                        val boxH = (det.bbox[3] - det.bbox[1]).toFloat()
-                        if (useMangaOcrHybrid &&
-                            fallbackCoordinator != null &&
-                            MangaOcrHallucinationDetector.shouldPreferPaddleForRegion(boxW, boxH, det.label)
-                        ) {
-                            preRoutedToPaddle.add(i)
-                        } else {
-                            primaryBatchIndices.add(i)
-                        }
-                    }
+                    val primaryBatchIndices = filteredDetections.indices.toList()
 
                     val rawTextsByIndex = MutableList(filteredDetections.size) { "" }
                     if (primaryBatchIndices.isNotEmpty()) {
@@ -982,75 +952,6 @@ class RoiPageRecognitionEngine(
                         }
                         primaryBatchIndices.forEachIndexed { batchIdx, origIdx ->
                             rawTextsByIndex[origIdx] = batchResults.getOrNull(batchIdx)?.first ?: ""
-                        }
-                    }
-
-                    val hallucinatedIndices = if (useMangaOcrHybrid) {
-                        primaryBatchIndices.filter { idx ->
-                            MangaOcrHallucinationDetector.isLikelyHallucination(rawTextsByIndex[idx])
-                        }
-                    } else {
-                        emptyList()
-                    }
-                    val fallbackIndices = preRoutedToPaddle + hallucinatedIndices
-                    if (fallbackIndices.isNotEmpty()) {
-                        if (fallbackCoordinator != null && !closed) {
-                            val fallbackDetections = fallbackIndices.map { filteredDetections[it] }
-                            val traceIdentity = TranslationTrace.currentRun()?.identity
-                            val pageId = traceIdentity?.page?.takeUnless { it.isBlank() || it == "none" }
-                                ?: "roi-hybrid-page"
-                            val pageGeneration = PaddleOcrPageGeneration(
-                                pageId = pageId,
-                                generation = paddlePageGenerationCounter.incrementAndGet(),
-                            )
-                            val mode = when (traceIdentity?.mode) {
-                                TranslationTraceMode.AUTO -> PaddlePageOcrMode.AUTO
-                                TranslationTraceMode.BATCH -> PaddlePageOcrMode.CHAPTER
-                                TranslationTraceMode.MANUAL,
-                                null,
-                                -> PaddlePageOcrMode.MANUAL
-                            }
-                            val fallbackResults = try {
-                                fallbackCoordinator.recognizePage(
-                                    pageGeneration = pageGeneration,
-                                    bitmap = bitmap,
-                                    detections = fallbackDetections,
-                                    paddleDet = paddleDet ?: hybridPaddleDet,
-                                    language = language,
-                                    isVerticalLanguage = isVerticalLanguage,
-                                    mode = mode,
-                                    isClosed = { closed },
-                                )
-                            } catch (e: Exception) {
-                                logcat(LogPriority.WARN, e) { "Hybrid MangaOCR->PaddleOCR fallback failed" }
-                                emptyList()
-                            }
-                            fallbackIndices.forEachIndexed { localIdx, origIdx ->
-                                val replacement = fallbackResults.getOrNull(localIdx)?.text.orEmpty()
-                                if (replacement.isNotBlank()) {
-                                    rawTextsByIndex[origIdx] = replacement
-                                } else if (origIdx in preRoutedToPaddle && !closed) {
-                                    // If Paddle returned blank for a pre-routed box, retry the primary engine.
-                                    val det = filteredDetections[origIdx]
-                                    val retryCrop = cropBitmap(bitmap, det.bbox[0], det.bbox[1], det.bbox[2], det.bbox[3])
-                                    try {
-                                        rawTextsByIndex[origIdx] = engine.recognizeWithConf(retryCrop).first
-                                    } catch (_: Exception) {
-                                        rawTextsByIndex[origIdx] = ""
-                                    } finally {
-                                        retryCrop.recycle()
-                                    }
-                                } else if (origIdx in hallucinatedIndices) {
-                                    rawTextsByIndex[origIdx] = ""
-                                }
-                            }
-                            logcat(LogPriority.INFO) {
-                                "Hybrid MangaOCR->PaddleOCR fallback: preRouted=${preRoutedToPaddle.size} hallucinated=${hallucinatedIndices.size}"
-                            }
-                        } else {
-                            for (idx in hallucinatedIndices) {
-                                rawTextsByIndex[idx] = ""
-                            }
                         }
                     }
 
@@ -1975,7 +1876,7 @@ class RoiPageRecognitionEngine(
         } catch (e: Exception) {
             detEngine?.close()
             engine.close()
-            logcat(LogPriority.WARN, e) { "Hybrid MangaOCR->PaddleOCR fallback init failed" }
+            logcat(LogPriority.WARN, e) { "Hybrid PaddleOCR fallback init failed" }
             null
         }
     }
@@ -2036,7 +1937,7 @@ class RoiPageRecognitionEngine(
             (bubbles.isNotEmpty() || textDetections.any { it.label == 1 })
 
         /**
-         * For non-Paddle OCR engines (ML Kit / MangaOCR), PaddleOCR-v6 det is only used
+         * For non-Paddle OCR engines (ML Kit / CharSpot), PaddleOCR-v6 det is only used
          * to refine free-text erase masks for neural inpainting (BALANCE/QUALITY). In
          * FAST mode, skipping it avoids ~3 s LiteRT GPU init overhead and memory usage.
          */

@@ -68,7 +68,7 @@ class RoiPageRecognitionQuickWinsTest {
             InpaintingMode.FAST,
         ) shouldBe false
         RoiPageRecognitionEngine.shouldLoadPaddleDetForInpainting(
-            OcrModel.MANGAOCR,
+            OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL,
             InpaintingMode.FAST,
         ) shouldBe false
 
@@ -81,7 +81,7 @@ class RoiPageRecognitionQuickWinsTest {
             InpaintingMode.QUALITY,
         ) shouldBe true
         RoiPageRecognitionEngine.shouldLoadPaddleDetForInpainting(
-            OcrModel.MANGAOCR,
+            OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL,
             InpaintingMode.BALANCE,
         ) shouldBe true
 

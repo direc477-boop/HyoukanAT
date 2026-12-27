@@ -8,11 +8,10 @@ import tachiyomi.domain.translation.OcrModel
 class OcrModelCatalogTest {
 
     @Test
-    fun `japanese defaults to charspot v2 small with nano mangaocr ctc paddleocr and mlkit`() {
+    fun `japanese defaults to charspot v2 small with nano ctc paddleocr and mlkit`() {
         OcrModelCatalog.entriesFor(TextRecognizerLanguage.JAPANESE).map { it.model } shouldBe listOf(
             OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL,
             OcrModel.MANGA_OCR_CHARSPOT_V2_NANO,
-            OcrModel.MANGAOCR,
             OcrModel.OCR_48PX_CTC,
             OcrModel.PADDLEOCR_V6_SMALL,
             OcrModel.MLKIT,
@@ -20,7 +19,7 @@ class OcrModelCatalogTest {
     }
 
     @Test
-    fun `non japanese languages expose ctc as secondary option and do not support mangaocr`() {
+    fun `non japanese languages expose ctc as secondary option and do not support charspot`() {
         listOf(
             TextRecognizerLanguage.CHINESE,
             TextRecognizerLanguage.KOREAN,
@@ -46,7 +45,7 @@ class OcrModelCatalogTest {
 
     @Test
     fun `invalid selections coerce to language defaults`() {
-        OcrModelCatalog.coerce(OcrModel.MANGAOCR, TextRecognizerLanguage.CHINESE) shouldBe OcrModel.MLKIT
+        OcrModelCatalog.coerce(OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL, TextRecognizerLanguage.CHINESE) shouldBe OcrModel.MLKIT
         OcrModelCatalog.coerce(
             OcrModel.PADDLEOCR_V6_SMALL,
             TextRecognizerLanguage.JAPANESE,
@@ -68,9 +67,9 @@ class OcrModelCatalogTest {
     }
 
     @Test
-    fun `isCompatible is false for MangaOcr outside Japanese`() {
-        OcrModelCatalog.isCompatible(OcrModel.MANGAOCR, TextRecognizerLanguage.JAPANESE) shouldBe true
-        OcrModelCatalog.isCompatible(OcrModel.MANGAOCR, TextRecognizerLanguage.CHINESE) shouldBe false
+    fun `isCompatible is false for CharSpot outside Japanese`() {
+        OcrModelCatalog.isCompatible(OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL, TextRecognizerLanguage.JAPANESE) shouldBe true
+        OcrModelCatalog.isCompatible(OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL, TextRecognizerLanguage.CHINESE) shouldBe false
         // ML Kit and PaddleOCR advertise no language restriction → compatible everywhere.
         OcrModelCatalog.isCompatible(OcrModel.MLKIT, TextRecognizerLanguage.KOREAN) shouldBe true
         OcrModelCatalog.isCompatible(OcrModel.PADDLEOCR_V6_SMALL, TextRecognizerLanguage.ENGLISH) shouldBe true
@@ -82,11 +81,9 @@ class OcrModelCatalogTest {
 
         labels[OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL] shouldBe "CharSpot v2 Small"
         labels[OcrModel.MANGA_OCR_CHARSPOT_V2_NANO] shouldBe "CharSpot v2 Nano"
-        labels[OcrModel.MANGAOCR] shouldBe "MangaOCR"
         labels[OcrModel.PADDLEOCR_V6_SMALL] shouldBe "PaddleOCR v6 small"
         labels[OcrModel.MLKIT] shouldBe "ML Kit"
-        // MangaOCR and CharSpot must NOT appear for a non-Japanese language.
-        OcrModelCatalog.labelsFor(TextRecognizerLanguage.CHINESE).containsKey(OcrModel.MANGAOCR) shouldBe false
+        // CharSpot must NOT appear for a non-Japanese language.
         OcrModelCatalog.labelsFor(TextRecognizerLanguage.CHINESE).containsKey(OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL) shouldBe false
         OcrModelCatalog.labelsFor(TextRecognizerLanguage.CHINESE).containsKey(OcrModel.MANGA_OCR_CHARSPOT_V2_NANO) shouldBe false
     }

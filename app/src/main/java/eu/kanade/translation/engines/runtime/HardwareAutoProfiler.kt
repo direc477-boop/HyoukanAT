@@ -91,7 +91,7 @@ object HardwareAutoProfiler {
     }
 
     fun applyTierPreset(tier: HardwareTier, preferences: TranslationPreferences) {
-        preferences.translationOcrModel("JAPANESE").set(OcrModel.MANGAOCR)
+        preferences.translationOcrModel("JAPANESE").set(OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL)
         preferences.translationOcrModel("CHINESE").set(OcrModel.PADDLEOCR_V6_SMALL)
         preferences.translationOcrModel("ENGLISH").set(OcrModel.MLKIT)
         preferences.translationOcrModel("KOREAN").set(OcrModel.PADDLEOCR_V6_SMALL)

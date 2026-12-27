@@ -206,4 +206,30 @@ class MangaOcrCharspotEngineTest {
         (bands[0][3] in 120..160) shouldBe true
         (bands[1][3] in 260..300) shouldBe true
     }
+
+    @Test
+    fun `normalizeJapaneseMangaText strips standalone non-standard dakuten and collapses heart runs`() {
+        MangaOcrCharspotEngine.normalizeJapaneseMangaText("あ゛っ♡♡あ゛っ") shouldBe "あっ♡あっ"
+        MangaOcrCharspotEngine.normalizeJapaneseMangaText("イ゛クッ♡♡♡") shouldBe "イクッ♡"
+        MangaOcrCharspotEngine.normalizeJapaneseMangaText("え゛〜っ……") shouldBe "え〜っ…"
+        MangaOcrCharspotEngine.normalizeJapaneseMangaText("う゛ぁ ウ゛ァ") shouldBe "ゔぁ ヴァ"
+        // Standard dakuten kana must remain intact
+        MangaOcrCharspotEngine.normalizeJapaneseMangaText("ぎゅうっがぎぐげご") shouldBe "ぎゅうっがぎぐげご"
+    }
+
+    @Test
+    fun `isLikelyJapaneseNoiseHallucination filters background ASCII gibberish while preserving valid text`() {
+        // Real background hallucinations from 40-page audit
+        MangaOcrCharspotEngine.isLikelyJapaneseNoiseHallucination("EAEORPE", 0.50f, 104, 30) shouldBe true
+        MangaOcrCharspotEngine.isLikelyJapaneseNoiseHallucination("RRRnYnAAe6a", 0.70f, 76, 49) shouldBe true
+        MangaOcrCharspotEngine.isLikelyJapaneseNoiseHallucination("DIMNIMNI", 0.62f, 139, 48) shouldBe true
+        MangaOcrCharspotEngine.isLikelyJapaneseNoiseHallucination("p婚u7y", 0.55f, 117, 37) shouldBe true
+        MangaOcrCharspotEngine.isLikelyJapaneseNoiseHallucination("KnAnッRaaA", 0.52f, 76, 49) shouldBe true
+
+        // Legitimate manga tokens and Japanese dialogue must be preserved
+        MangaOcrCharspotEngine.isLikelyJapaneseNoiseHallucination("DQ", 0.80f, 45, 30) shouldBe false
+        MangaOcrCharspotEngine.isLikelyJapaneseNoiseHallucination("OK", 0.85f, 50, 32) shouldBe false
+        MangaOcrCharspotEngine.isLikelyJapaneseNoiseHallucination("ネットで買う前に直接見たいっていうか", 0.72f, 332, 94) shouldBe false
+        MangaOcrCharspotEngine.isLikelyJapaneseNoiseHallucination("「secretdata」作画の-Po漫画", 0.70f, 124, 113) shouldBe false
+    }
 }

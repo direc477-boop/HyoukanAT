@@ -83,8 +83,13 @@ internal object OcrBlockDeduplication {
         val parentMap = textDetections.associateWith { findParentBubble(it, bubbles) }
         val removed = mutableSetOf<Detection>()
         if (textDetections.size >= 3) {
-            val containerIndices = BoxGeometry.findMultiChildContainerIndices(textDetections.map { it.bbox })
+            val allBoxes = textDetections.map { it.bbox }
+            val containerIndices = BoxGeometry.findMultiChildContainerIndices(allBoxes)
             for (idx in containerIndices) {
+                removed.add(textDetections[idx])
+            }
+            val stripIndices = BoxGeometry.findSpanningStripContainerIndices(allBoxes)
+            for (idx in stripIndices) {
                 removed.add(textDetections[idx])
             }
         }

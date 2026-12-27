@@ -251,13 +251,19 @@ class MangaOcrCharspotEngine(
                     val scores = readFloatArray(scoresTensor)
                     val boxes = readFloatArray(boxesTensor)
 
-                    return decodeOutputs(
+                    val (decoded, conf) = decodeOutputs(
                         order = order,
                         ids = ids,
                         boxes = boxes,
                         scores = scores,
                         vocab = vocab,
                     )
+                    if (decoded.isEmpty()) return "" to 0f
+                    if (isLikelyJapaneseNoiseHallucination(decoded, conf, crop.width, crop.height)) {
+                        return "" to 0f
+                    }
+                    val normalized = normalizeJapaneseMangaText(decoded)
+                    return if (normalized.isBlank()) "" to 0f else normalized to conf
                 }
             }
         } finally {
@@ -308,6 +314,9 @@ class MangaOcrCharspotEngine(
         const val MIN_CHAR_SCORE = 0.18f
         const val MIN_BLOCK_CONFIDENCE = 0.22f
         const val MIN_SHORT_BLOCK_CONFIDENCE = 0.30f
+        const val MIN_ASCII_ONLY_CONFIDENCE = 0.55f
+        const val MIN_MIXED_GARBAGE_CONFIDENCE = 0.65f
+        const val SMALL_NOISE_CROP_SHORT_SIDE = 60
         const val SHORT_BLOCK_MAX_CHARS = 4
         const val LARGE_HORIZONTAL_MIN_WIDTH = 400
         const val LARGE_HORIZONTAL_MIN_HEIGHT = 300
@@ -689,6 +698,117 @@ class MangaOcrCharspotEngine(
             val threshold = if (charCount <= SHORT_BLOCK_MAX_CHARS) minShortBlockConfidence else minBlockConfidence
             if (avgConf < threshold) return "" to 0f
             return sb.toString() to avgConf
+        }
+
+        private val NON_DAKUTEN_KANA: Set<Char> = setOf(
+            'あ', 'い', 'え', 'お', 'ぁ', 'ぃ', 'ぅ', 'ぇ', 'ぉ',
+            'ア', 'イ', 'エ', 'オ', 'ァ', 'ィ', 'ェ', 'ォ',
+            'ん', 'ン', 'っ', 'ッ', 'ー',
+        )
+
+        /**
+         * Normalizes manga-specific Japanese punctuation/voicing marks that break
+         * downstream NMT engines (especially on-device ML Kit repetition loops):
+         *  - converts `う゛`/`ウ゛` to standard `ゔ`/`ヴ`,
+         *  - strips standalone/combining dakuten (`゛`/`゙`) attached to kana that
+         *    cannot take standard dakuten (e.g. `あ゛っ`, `イ゛クッ`, `え゛〜っ`),
+         *  - collapses excessive consecutive heart (`♡`) or ellipsis (`…`) runs.
+         */
+        fun normalizeJapaneseMangaText(text: String): String {
+            if (text.isEmpty()) return text
+            val sb = StringBuilder(text.length)
+            var i = 0
+            while (i < text.length) {
+                val ch = text[i]
+                val next = if (i + 1 < text.length) text[i + 1] else '\u0000'
+                val nextIsDakuten = next == '\u309B' || next == '\u3099'
+                if (nextIsDakuten) {
+                    when {
+                        ch == 'う' -> {
+                            sb.append('ゔ')
+                            i += 2
+                            continue
+                        }
+                        ch == 'ウ' -> {
+                            sb.append('ヴ')
+                            i += 2
+                            continue
+                        }
+                        ch in NON_DAKUTEN_KANA -> {
+                            sb.append(ch)
+                            i += 2
+                            continue
+                        }
+                    }
+                }
+                sb.append(ch)
+                i++
+            }
+            return sb.toString()
+                .replace(Regex("♡{2,}"), "♡")
+                .replace(Regex("…{2,}"), "…")
+                .trim()
+        }
+
+        /**
+         * Filters out background-object gibberish hallucinated on small non-text crops
+         * (e.g. laptop keyboards, shop shelves, tiny spines: `EAEORPE`, `RRRnYnAAe6a`,
+         * `DIMNIMNI`, `p婚u7y`, `KnAnッRaaA`) while preserving legitimate short manga
+         * acronyms (`DQ`, `MH`, `OK`, `TV`, `100`) and valid Japanese dialogue.
+         */
+        fun isLikelyJapaneseNoiseHallucination(
+            text: String,
+            confidence: Float,
+            cropWidth: Int,
+            cropHeight: Int,
+        ): Boolean {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return true
+            var jpCount = 0
+            var asciiUpper = 0
+            var asciiLower = 0
+            var asciiDigit = 0
+            for (ch in trimmed) {
+                when {
+                    ch in '\u3040'..'\u30FF' || ch in '\u4E00'..'\u9FFF' -> jpCount++
+                    ch in 'A'..'Z' -> asciiUpper++
+                    ch in 'a'..'z' -> asciiLower++
+                    ch in '0'..'9' -> asciiDigit++
+                }
+            }
+            val asciiLetters = asciiUpper + asciiLower
+            val asciiAlnum = asciiLetters + asciiDigit
+            val shortSide = min(cropWidth, cropHeight)
+
+            if (jpCount == 0 && asciiAlnum >= 4) {
+                val mixedCaseChaotic = asciiUpper >= 2 && asciiLower >= 2
+                val letterDigitMix = asciiLetters >= 2 && asciiDigit >= 1 && asciiAlnum >= 5
+                if (mixedCaseChaotic || letterDigitMix) {
+                    return true
+                }
+                if (shortSide < SMALL_NOISE_CROP_SHORT_SIDE && confidence < MIN_ASCII_ONLY_CONFIDENCE) {
+                    return true
+                }
+                // All-caps consonant-heavy / gibberish strings on small crops (e.g. EAEORPE, DIMNIMNI)
+                if (shortSide < SMALL_NOISE_CROP_SHORT_SIDE && asciiLetters >= 5 && confidence < 0.85f) {
+                    val vowels = trimmed.count { it.lowercaseChar() in "aeiou" }
+                    val vowelRatio = vowels.toFloat() / asciiLetters.toFloat()
+                    val hasRepeats = Regex("([A-Za-z])\\1\\1").containsMatchIn(trimmed)
+                    if (hasRepeats || vowelRatio < 0.25f || vowelRatio > 0.55f || !trimmed.contains(' ')) {
+                        return true
+                    }
+                }
+            }
+
+            // Mixed 1-2 JP chars + 3+ chaotic ASCII chars on tiny background crops (e.g. p婚u7y, KnAnッRaaA)
+            if (jpCount in 1..2 && asciiAlnum >= 3 && shortSide < SMALL_NOISE_CROP_SHORT_SIDE) {
+                val chaoticMix = (asciiUpper >= 1 && asciiLower >= 1) || (asciiLetters >= 2 && asciiDigit >= 1)
+                if (chaoticMix && confidence < MIN_MIXED_GARBAGE_CONFIDENCE) {
+                    return true
+                }
+            }
+
+            return false
         }
 
         private fun boxesEqual(boxes: FloatArray, idxA: Int, idxB: Int): Boolean {

@@ -929,6 +929,35 @@ class TextLayoutPlannerTest {
         (rect.safeH > 22f) shouldBe true
         (rect.safeW > 88f) shouldBe true
     }
+
+    @Test
+    fun `vertically stacked horizontal chat bubbles slice vertically instead of overlapping`() {
+        val measurer = FakeMeasurer()
+        val topChat = block(
+            x = 81f,
+            y = 1171f,
+            w = 390f,
+            h = 93f,
+            text = "¿Puedes vender productos de anime en una tienda Had-Off cercana?",
+            score = 0.95f,
+        )
+        val botChat = block(
+            x = 84f,
+            y = 1294f,
+            w = 332f,
+            h = 94f,
+            text = "Me gustaría verlo en persona antes de comprarlo online.",
+            score = 0.90f,
+        )
+
+        val plan = TextLayoutPlanner.plan(listOf(topChat, botChat), 1200f, 1920f, 1, false, measurer)
+        plan shouldHaveSize 2
+        val firstExt = extent(plan[0], measurer)
+        val secondExt = extent(plan[1], measurer)
+        val effectiveFirst = plan[0].clipRect?.intersection(firstExt) ?: firstExt
+        val effectiveSecond = plan[1].clipRect?.intersection(secondExt) ?: secondExt
+        effectiveFirst.overlaps(effectiveSecond) shouldBe false
+    }
 }
 
 /**

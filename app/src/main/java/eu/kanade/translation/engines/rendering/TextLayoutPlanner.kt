@@ -807,11 +807,28 @@ object TextLayoutPlanner {
             if (!clip.overlaps(obs)) continue
             val inter = clip.intersection(obs)
             val centerX = clip.left + clip.width() / 2f
-            val sliced = if (centerX < (obs.left + obs.right) / 2f) {
+            val centerY = clip.top + clip.height() / 2f
+            val slicedH = if (centerX < (obs.left + obs.right) / 2f) {
                 FloatRect(clip.left, clip.top, min(clip.right, inter.left), clip.bottom)
             } else {
                 FloatRect(max(clip.left, inter.right), clip.top, clip.right, clip.bottom)
             }
+            val slicedV = if (centerY < (obs.top + obs.bottom) / 2f) {
+                FloatRect(clip.left, clip.top, clip.right, min(clip.bottom, inter.top))
+            } else {
+                FloatRect(clip.left, max(clip.top, inter.bottom), clip.right, clip.bottom)
+            }
+            val areaH = max(0f, slicedH.width()) * max(0f, slicedH.height())
+            val areaV = max(0f, slicedV.width()) * max(0f, slicedV.height())
+            val preferVerticalSlice = areaV > areaH &&
+                slicedV.width() > MIN_GAP_PX &&
+                slicedV.height() > MIN_GAP_PX
+            if (preferVerticalSlice) {
+                clip = slicedV
+                neededClip = true
+                continue
+            }
+            val sliced = slicedH
             if (!isVertical && pageWidth > 0f && sliced.width() < minProtectedW) {
                 val desiredW = max(minProtectedW, clip.width())
                 val candidate = if (centerX < (obs.left + obs.right) / 2f) {

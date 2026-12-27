@@ -105,4 +105,20 @@ class BoxGeometryTest {
         )
         indices shouldBe setOf(0)
     }
+
+    @Test
+    fun `findSpanningStripContainerIndices flags narrow vertical ghost strip across multiple bubbles`() {
+        // Real geometry from 26_jk_haru_p092: 103x1081 vertical strip cutting through 3 separate bubbles
+        val ghostStrip = box(290, 210, 393, 1291)
+        val bubbleTop = box(250, 220, 391, 369)
+        val bubbleMid = box(240, 620, 422, 869)
+        val bubbleBot = box(260, 1020, 418, 1279)
+        // Legitimate tall isolated dialogue column (AR=7.3, 0 overlaps) must NOT be flagged
+        val legitTall = box(900, 100, 950, 467)
+
+        val indices = BoxGeometry.findSpanningStripContainerIndices(
+            listOf(ghostStrip, bubbleTop, bubbleMid, bubbleBot, legitTall),
+        )
+        indices shouldBe setOf(0)
+    }
 }

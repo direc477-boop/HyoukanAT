@@ -149,4 +149,64 @@ object BoxGeometry {
         }
         return containers
     }
+
+    /**
+     * Returns indices in [boxes] that are spurious extreme-aspect-ratio spanning
+     * strips (e.g. a narrow `80x1276` vertical detector box cutting across 2–3
+     * separate speech bubbles in adjacent panels). Unlike [findMultiChildContainerIndices],
+     * a narrow strip does not enclose 72% of a wider bubble's area, so we detect it by:
+     *  - extreme aspect ratio (`>= 5.0`) and long side `>= 350 px`,
+     *  - overlapping at least 2 mutually distinct non-strip boxes (`inter / minArea >= 0.25`),
+     *  - spanning at least `1.8x` along its long axis compared to each overlapped box.
+     */
+    fun findSpanningStripContainerIndices(boxes: List<IntArray>): Set<Int> {
+        if (boxes.size < 3) return emptySet()
+        val widths = IntArray(boxes.size) { max(0, boxes[it][2] - boxes[it][0]) }
+        val heights = IntArray(boxes.size) { max(0, boxes[it][3] - boxes[it][1]) }
+        val areas = IntArray(boxes.size) { widths[it] * heights[it] }
+        val strips = HashSet<Int>()
+
+        for (i in boxes.indices) {
+            val w = widths[i]
+            val h = heights[i]
+            if (w <= 0 || h <= 0) continue
+            val longSide = max(w, h)
+            val shortSide = min(w, h)
+            if (longSide < 350 || longSide.toFloat() / shortSide.toFloat() < 5.0f) continue
+            val isTallStrip = h >= w
+            val stripBox = boxes[i]
+            val stripArea = areas[i]
+
+            val distinctOverlapped = ArrayList<IntArray>(4)
+            for (j in boxes.indices) {
+                if (i == j) continue
+                val childArea = areas[j]
+                if (childArea <= 0) continue
+                val childLongAlongStrip = if (isTallStrip) heights[j] else widths[j]
+                if (longSide.toFloat() < childLongAlongStrip.toFloat() * 1.8f) continue
+                val childBox = boxes[j]
+                val inter = intersectionArea(stripBox, childBox)
+                if (inter <= 0) continue
+                val minArea = min(stripArea, childArea)
+                if (inter.toFloat() / minArea.toFloat() < 0.25f) continue
+
+                val overlapsExisting = distinctOverlapped.any { existing ->
+                    if (iou(existing, childBox) >= 0.25f) {
+                        true
+                    } else {
+                        val minChildArea = min(bboxArea(existing), childArea)
+                        minChildArea > 0 && intersectionArea(existing, childBox).toFloat() / minChildArea.toFloat() >= 0.50f
+                    }
+                }
+                if (!overlapsExisting) {
+                    distinctOverlapped.add(childBox)
+                    if (distinctOverlapped.size >= 2) {
+                        strips.add(i)
+                        break
+                    }
+                }
+            }
+        }
+        return strips
+    }
 }

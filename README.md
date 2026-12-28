@@ -66,22 +66,31 @@ This independent fork is not affiliated with or endorsed by Houri, TachiyomiATVi
 
 ---
 
-## Bundled Models Overview (Default APK, without Fumeto)
+## Bundled & On-Device Models Overview
 
-| Stage | Model | Runtime / Backend | Fallback |
-|---|---|---|---|
-| **Page Text Detection** | `detector-v4-s_int8.onnx` (RT-DETR) | ONNX `CPU_XNNPACK` | — |
-| **Panel Detection** | `panel_detector_fp16.tflite` (YOLO) | **LiteRT NPU** (Qualcomm / MediaTek) | `manga_panel_detector_int8.onnx` |
-| **Bubble Segmentation** | `bubble_segmenter_fp16.tflite` (YOLO11-seg) | **LiteRT NPU** (Qualcomm / MediaTek) | `manga109_bubble_int8.onnx` |
-| **Text Line Detection** | `manga_det_960_fp16.tflite` (`PP-OCRv6_manga` v0.3) | **LiteRT NPU** (Qualcomm / MediaTek) | `det/inference.onnx` (`CPU_XNNPACK`) |
-| **OCR (JP Default)** | `charspot_v2_small.onnx` / `charspot_v2_nano.onnx` + `vocab.json` (CharSpot v2) | ONNX CPU (ORT disk cache) | — |
-| **OCR (ZH Default / Multi-lang)** | `manga_rec_{160..1600}_fp16.tflite` (`PP-OCRv6_manga` v0.3, 19,053 chars) | LiteRT GPU | `inference.onnx` (ONNX CPU) |
-| **OCR (Alt / Secondary)** | `mit48pxctc_ocr_int8.onnx` / ML Kit OCR | ONNX CPU (`+24 px` pad) / ML Kit | Optional LiteRT FP16 CPU (`models/ocr-48px-ctc/litert/`) |
-| **Inpainting** | `manga_lama_fused_fp16.tflite` / `aot_512_regen_gap_fp16.tflite` | LiteRT GPU + flat bypass | LiteRT CPU → Classical `FAST` |
-| **Pre-Colorization Denoising** | `ffdnet_512_w8a8.tflite` (FFDNet `sigma=25`, `<= 1200 px` `INTER_AREA`) | **LiteRT NPU** (UINT8 I/O, on by default) | `ffdnet_512_fp16.tflite` (GPU) → `ffdnet_fp16.onnx` (CPU) |
-| **Colorization** | `manga_colorize_litert_fp16.tflite` / `manga_colorize_litert_npu_w8a16.tflite` | **LiteRT GPU FP16** (>50 dB, default) / **LiteRT NPU W8A16** | `manga_colorize_litert_w8a8.tflite` (LiteRT CPU W8) |
-| **Super-Resolution (2× / 4×)** | `*_w8a8.tflite` / `*_w8a16.tflite` (6 upscalers, 128×128 tiled) | **LiteRT NPU** (Qualcomm / MediaTek) | Bundled `*.onnx` FP32 (ONNX CPU) |
-| **Offline NMT (Optional)** | Fumeto | On-demand download (`SHA-256`) | Optional `-PincludeFumeto=true` |
+Every machine-learning model used in **HouriATVibe (HyoukanAT)** is linked below to its original upstream author/repository and weight source (see [docs/MODEL_SOURCES.md](docs/MODEL_SOURCES.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full SHA-256 digests and conversion recipes):
+
+| Stage | Bundled Asset(s) | Original Model & Upstream Source | Runtime / Backend | Fallback |
+|---|---|---|---|---|
+| **Page Text & Bubble Detection** | `detector-v4-s_int8.onnx` | [ogkalu/comic-text-and-bubble-detector](https://huggingface.co/ogkalu/comic-text-and-bubble-detector) ([RT-DETR](https://github.com/lyuwenyu/RT-DETR)) | ONNX `CPU_XNNPACK` | — |
+| **Panel Detection** | `panel_detector_fp16.tflite` | [leoxs22/manga-panel-detector-yolo26n](https://huggingface.co/leoxs22/manga-panel-detector-yolo26n) ([Ultralytics YOLO](https://github.com/ultralytics/ultralytics)) | **LiteRT NPU** (Qualcomm / MediaTek) | `manga_panel_detector_int8.onnx` |
+| **Bubble Segmentation** | `bubble_segmenter_fp16.tflite` | [huyvux3005/manga109-segmentation-bubble](https://huggingface.co/huyvux3005/manga109-segmentation-bubble) ([YOLO11-seg](https://github.com/ultralytics/ultralytics) · [Manga109](http://www.manga109.org/)) | **LiteRT NPU** (Qualcomm / MediaTek) | `manga109_bubble_int8.onnx` |
+| **Text Line Detection** | `manga_det_960_fp16.tflite` | [Kellenok/PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga) v0.3 ([PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)) | **LiteRT NPU** (Qualcomm / MediaTek) | `det/inference.onnx` (`CPU_XNNPACK`) |
+| **OCR — Japanese Default** | `charspot_v2_small.onnx` / `charspot_v2_nano.onnx` + `vocab.json` | [muscgab/manga-ocr-charspot](https://github.com/muscgab/manga-ocr-charspot) ([v2-small](https://huggingface.co/muscgab/manga-ocr-charspot-v2-small) · [v2-nano](https://huggingface.co/muscgab/manga-ocr-charspot-v2-nano)) | ONNX CPU (ORT disk cache) | — |
+| **OCR — Chinese Default / Multi-lang** | `manga_rec_{160..1600}_fp16.tflite` (19,053 chars) | [Kellenok/PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga) v0.3 ([PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)) | LiteRT GPU | `inference.onnx` (ONNX CPU) |
+| **OCR — 12-Lang CTC Secondary** | `mit48pxctc_ocr_int8.onnx` + `alphabet-all-v5.txt` | [zyddnys/manga-image-translator](https://github.com/zyddnys/manga-image-translator) ([banned404/mit48pxctc-ocr-onnx](https://huggingface.co/banned404/mit48pxctc-ocr-onnx)) | ONNX CPU (`+24 px` pad) | Optional LiteRT FP16 CPU (`models/ocr-48px-ctc/litert/`) |
+| **OCR & NMT — System SDK** | Google ML Kit Text Recognition v2 & Translate | [Google ML Kit Text Recognition](https://developers.google.com/ml-kit/vision/text-recognition/v2) · [ML Kit Translation](https://developers.google.com/ml-kit/language/translation) | On-device Google ML Kit | Cloud / AI translators |
+| **Inpainting — Manga LaMa** | `manga_lama_fused_fp16.tflite` | [advimman/lama](https://github.com/advimman/lama) · [manga-image-translator (`lama_mpe`)](https://github.com/zyddnys/manga-image-translator) ([fp16 export](https://github.com/KimreneOuk/TachiyomiATVibe/releases/tag/inpainting-fp16-v1)) | LiteRT GPU + flat bypass | LiteRT CPU → Classical `FAST` |
+| **Inpainting — AOT-GAN 512** | `aot_512_regen_gap_fp16.tflite` | [researchmm/AOT-GAN-for-Inpainting](https://github.com/researchmm/AOT-GAN-for-Inpainting) · [manga-image-translator](https://github.com/zyddnys/manga-image-translator) ([fp16 export](https://github.com/KimreneOuk/TachiyomiATVibe/releases/tag/inpainting-fp16-v1)) | LiteRT GPU + flat bypass | LiteRT CPU → Classical `FAST` |
+| **Pre-Colorization Denoising** | `ffdnet_512_w8a8.tflite` (`sigma=25`, `<= 1200 px`) | [cszn/FFDNet](https://github.com/cszn/FFDNet) · [cszn/KAIR (`ffdnet_color.pth`)](https://github.com/cszn/KAIR/releases/tag/v1.0) | **LiteRT NPU** (UINT8 I/O, on by default) | `ffdnet_512_fp16.tflite` (GPU) → `ffdnet_fp16.onnx` (CPU) |
+| **Manga Colorization v2** | `manga_colorize_litert_fp16.tflite` / `manga_colorize_litert_npu_w8a16.tflite` | [qweasdd/manga-colorization-v2](https://github.com/qweasdd/manga-colorization-v2) ([Faridzar/manga-colorization-v2-onnx](https://huggingface.co/Faridzar/manga-colorization-v2-onnx)) | **LiteRT GPU FP16** (>50 dB, default) / **LiteRT NPU W8A16** | `manga_colorize_litert_w8a8.tflite` (LiteRT CPU W8) |
+| **Upscaling — AnimeJaNai V3 (2×)** | `2x_animejanai_hd_v3_compact_w8a8.tflite` | [the-database/mpv-upscale-2x_animejanai](https://github.com/the-database/mpv-upscale-2x_animejanai) (`v3.0.0`) | **LiteRT NPU** (128×128 UINT8) | `2x_animejanai_hd_v3_compact.onnx` |
+| **Upscaling — Modern SPANimation (2×)** | `2x_modern_spanimation_v1_w8a16.tflite` | [TNTwise/Models (`2x_ModernSpanimationV1`)](https://github.com/TNTwise/Models/releases/tag/2x_ModernSpanimationV1) ([SPAN](https://github.com/hongyuanyu/SPAN)) | **LiteRT NPU** (128×128 W8A16) | `2x_modern_spanimation_v1.onnx` |
+| **Upscaling — Ani4K v2 Compact (2×)** | `2x_ani4k_v2_compact_w8a8.tflite` | [Sirosky/Upscale-Hub (`Ani4K-v2`)](https://github.com/Sirosky/Upscale-Hub/releases/tag/Ani4K-v2) | **LiteRT NPU** (128×128 UINT8) | `2x_ani4k_v2_compact.onnx` |
+| **Upscaling — Real-ESRGAN AnimeVideo (2× / 4×)** | `2x_realesrgan_animevideo_xsx2_w8a8.tflite` / `4x_realesr_animevideov3_w8a8.tflite` | [xinntao/Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) ([v0.2.3.0](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.3.0) · [v0.2.5.0](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0)) | **LiteRT NPU** (128×128 UINT8) | `2x_realesrgan_animevideo_xsx2.onnx` / `4x_realesr_animevideov3.onnx` |
+| **Upscaling — QuickSRNetLarge (4×)** | `4x_quicksrnetlarge_w8a8.tflite` | [Qualcomm AI Hub — QuickSRNetLarge](https://aihub.qualcomm.com/models/quicksrnetlarge) ([AIMET Model Zoo](https://github.com/quic/aimet-model-zoo)) | **LiteRT NPU** (128×128 UINT8) | `4x_quicksrnetlarge_fp32.tflite` / `.onnx` |
+| **WebGPU Reader Live Upscaler (2×)** | Embedded WGSL shader (`UpscalerArtCnn.kt`) | [Artoriuz/ArtCNN (`ArtCNN_C4F16`)](https://github.com/Artoriuz/ArtCNN) | Vulkan WebGPU compute (9-pass luma) | Catmull-Rom bicubic |
+| **Offline JP→EN NMT (Optional)** | `fumeto/{encoder,decoder}.int8.onnx` | [fumetodev/fumetotranslate-manga-ja-translator](https://huggingface.co/fumetodev/fumetotranslate-manga-ja-translator) | On-demand download (`SHA-256`, ONNX CPU) | Optional `-PincludeFumeto=true` |
 
 ---
 

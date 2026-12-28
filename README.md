@@ -29,9 +29,11 @@ This independent fork is not affiliated with or endorsed by Houri, TachiyomiATVi
 
 ### Hardware Acceleration (Qualcomm & MediaTek NPU + LiteRT 2.3.2)
 - **Qualcomm & MediaTek NPU runtimes**: bundles Google AI Edge **LiteRT 2.3.2** (`litert`, `litert-gpu`, `litert-npu-qualcomm`, `litert-npu-mediatek`) and **Qualcomm QNN Runtime 2.52.0**, with automatic SoC detection (`DeviceCapability.supportsLiteRtNpu`) and on-disk compiled-model caching.
-- **NPU-accelerated models** (with automatic GPU/CPU and original `.onnx` fallbacks):
-  - **Manga Colorization W8A8** (`512×768`, ~1.13 s/page avg on Snapdragon 7s Gen 2 / Hexagon HTP V73)
-  - **PaddleOCR v6 Line Detector 960 FP16**
+- **NPU & GPU-accelerated models** (with automatic GPU/CPU and `.onnx` fallbacks):
+  - **Manga Colorization LiteRT GPU FP16 (>50 dB, default) & NPU W8A16** (`512×768` native NHWC, ~2.18 s/page e2e including FFDNet on Snapdragon 7s Gen 2)
+  - **FFDNet Screentone Denoiser W8A8** (`512×512` tiled, `INTER_AREA <= 1200 px`, ~0.50 s/page on Qualcomm NPU)
+  - **6 Super-Resolution Upscalers (2× / 4×) W8A8 / W8A16** (`QuickSRNetLarge 4×`, `AnimeJaNai 2×`, `Ani4K 2×`, `Modern SPANimation 2×`, `Real-ESRGAN 2×/4×`)
+  - **PaddleOCR v6 Line Detector 960 FP16** (`PP-OCRv6_manga` v0.3)
   - **YOLO Panel Detector FP16**
   - **YOLO11 Bubble Segmenter FP16**
 
@@ -42,21 +44,24 @@ This independent fork is not affiliated with or endorsed by Houri, TachiyomiATVi
 - **Multi-Engine OCR** (`OcrModelCatalog`):
   - **CharSpot v2 Small & Nano** (`muscgab/manga-ocr-charspot`, Apache-2.0, ONNX CPU): **CharSpot v2 Small** (`model_fast.onnx`, 41.9 MB) is the **default OCR for Japanese**, paired with **CharSpot v2 Nano** (`model.onnx`, 7.8 MB) as a faster lightweight option. Includes on-disk ORT optimized graph caching, confidence filtering, mild unsharp mask on downscaled crops, large horizontal paragraph splitting, background ASCII noise filtering, and Japanese manga dakuten/heart normalization.
   - **OCR 48px CTC** (ONNX INT8 CPU with `+24 px` right-edge padding to prevent trailing character clipping + optional **LiteRT FP16 CPU `litert_xnnpack`** static-width buckets `192/384/768/1536` via `scripts/converters/convert_ocr48px_litert.py`). Available across all 12 OCR languages (`alphabet-all-v5.txt`, 19,264 tokens).
-  - **PaddleOCR v6 small** (LiteRT GPU across 5 width buckets 160–1600 + ONNX fallback with R8 ProGuard protection for `PaddleOcrV6BatchExecutor`; supports Chinese, Japanese, and English)
-  - **ML Kit OCR** (default across all non-Japanese languages)
-- **Overlap & Layout Hardening**: `BoxGeometry.findSpanningStripContainerIndices` suppresses spurious extreme-aspect-ratio vertical detector strips that cut across multiple speech bubbles, and `TextLayoutPlanner` evaluates both horizontal and vertical obstacle slicing to prevent vertically stacked chat bubbles from colliding.
-- **Automatic Script Detection**: detects page script (`ScriptLanguageDetector`) both for translation and for `AUTO` reading order (`RTL` vs `LTR`), so untagged Japanese titles (without `[Japanese]` in the folder name) still get proper manga RTL panel ordering.
+  - **PaddleOCR v6 small (`PP-OCRv6_manga` v0.3)** (LiteRT GPU across 5 width buckets 160–1600 + ONNX fallback with 19,053 symbols / 100% JIS X 0208 Level 1 & 2; **default OCR for Chinese**, also supports Japanese and English)
+  - **ML Kit OCR** (default across Korean and all non-CJK Latin/Cyrillic languages)
+- **Overlap, Watermark & Layout Hardening**: `BoxGeometry.findSpanningStripContainerIndices` suppresses spurious extreme-aspect-ratio vertical detector strips that cut across multiple speech bubbles, `TextLayoutPlanner` evaluates both horizontal and vertical obstacle slicing to prevent vertically stacked chat bubbles from colliding, and `ScanlatorWatermarkFilter` strips single- and multi-line scanlator credit footers and redistribution notices.
+- **Automatic Script Detection**: detects page script (`ScriptLanguageDetector`) both for translation and for `AUTO` reading order (`RTL` vs `LTR`), with kana-count/ratio guards (`>= 6` kana and `>= 15%` CJK ratio) so stray Japanese SFX on Chinese pages never flip the whole page language while untagged Japanese titles still get proper manga RTL panel ordering.
 
 ### Translation, Inpainting & Typesetting
 - **Translators**: **Google Translate** (with hardened `OkHttpClient` lifecycle so closing an instance never shuts down the shared executor), **ML Kit** (on-device), DeepL, and AI providers (Gemini, OpenRouter, DeepSeek, OpenAI-compatible, LM Studio).
-- **On-Demand Fumeto**: the offline Fumeto neural translator is excluded from the default APK (~495 MB `arm64-v8a` preview APK) and can be downloaded on demand with SHA-256 verification (`FumetoModelDownloader`) or bundled at build time via `-PincludeFumeto=true`.
+- **On-Demand Fumeto**: the offline Fumeto neural translator is excluded from the default APK (~400 MB `arm64-v8a` preview APK after removing legacy MangaOCR Mobile and ONNX CPU colorizer) and can be downloaded on demand with SHA-256 verification (`FumetoModelDownloader`) or bundled at build time via `-PincludeFumeto=true`.
 - **Neural Inpainting + Flat-Bubble Bypass**:
   - Runs **Manga LaMa FP16** and **AOT-GAN 512 FP16** on LiteRT GPU (with LiteRT CPU fallback and classical `FAST` mode via `BubbleMedianDiffusionFill` + OpenCV Telea).
   - **Flat-bubble fast-fill bypass** (`PushPullGradient.detectUniformRingFillColor`) in both `inpaintMaskedSquare` and `fillPatchesInPlace` fills solid white/cream/colored bubbles in <1 ms with zero neural gray haze.
-- **Oval `BubbleMaskRle` Wrapping**: `TextLayoutPlanner.fitTextInMask` validates per-line centered strips against curved speech-bubble masks so text fits naturally at larger font sizes inside oval balloons.
+- **Oval `BubbleMaskRle` Wrapping & Dark-Bubble Contrast**: `TextLayoutPlanner.fitTextInMask` validates per-line centered strips against curved speech-bubble masks so text fits naturally at larger font sizes inside oval balloons, while `RenderColorEstimator` (`DARK_BG_LUMA = 125f`) ensures legible white text over dark or saturated colored speech bubbles.
 
 ### On-Device Manga Colorization & Format Support
-- **3 Colorization Backends**: **LiteRT NPU W8A8** (fast), **LiteRT HQ**, and **ONNX CPU INT8** (fallback), with **PageColorDetector** to automatically skip already-colored pages while colorizing monochrome and sepia/cream comics, plus AGSL/CPU chroma combining and bilateral smoothing.
+- **Upstream-Aligned LiteRT MCV2 Colorization Pipeline**:
+  - **3 Native NHWC LiteRT Backends** (legacy 30.1 MB ONNX CPU colorizer removed): **LiteRT GPU FP16** (`>50 dB` parity vs FP32, default), **LiteRT NPU W8A16** (16-bit activations on Qualcomm/MediaTek NPU, `38.15 dB` e2e PSNR vs GPU FP16), and **LiteRT CPU W8 Dynamic** (`XNNPACK` universal fallback).
+  - **FFDNet Screentone Pre-Denoising (On by Default on GPU/NPU)**: exact `INTER_AREA <= 1200 px` box-resampled pre-denoising (`ffdnet_512_w8a8.tflite` on NPU → `ffdnet_512_fp16.tflite` GPU → `ffdnet_fp16.onnx` CPU) cleanly dissolves halftone screentones (`~44%` high-frequency dot reduction in ~0.50 s/page) before colorization, matching `qweasdd/manga-colorization-v2`.
+  - **8 MP Guided Joint-Bilateral AGSL Combine & Sky-Safe White Mask**: preserves crisp 8 MP black ink strokes (`gray <= 0.12`) while adopting 78% generator CIELAB `L*` lightness across midtones/screentones, neutralizes residual cream bleed inside white speech bubbles without bleaching colored skies/glows, tiles double-page spreads and webtoons seamlessly, supports signed `[-1, 1]` hint conditioning (unconditioned `0` by default), and auto-skips already-colored pages via `PageColorDetector`.
 - **Native AVIF / JXL / HEIF Support in Translation & WebGPU**: `PageDecode` and `WebGpuTranslation` automatically fall back to `ca.mpreg.imagedecoder.ImageDecoder` (libvips) whenever Android `BitmapFactory` cannot decode `.avif`, `.jxl`, or `.heif` pages.
 
 ---
@@ -68,12 +73,14 @@ This independent fork is not affiliated with or endorsed by Houri, TachiyomiATVi
 | **Page Text Detection** | `detector-v4-s_int8.onnx` (RT-DETR) | ONNX `CPU_XNNPACK` | — |
 | **Panel Detection** | `panel_detector_fp16.tflite` (YOLO) | **LiteRT NPU** (Qualcomm / MediaTek) | `manga_panel_detector_int8.onnx` |
 | **Bubble Segmentation** | `bubble_segmenter_fp16.tflite` (YOLO11-seg) | **LiteRT NPU** (Qualcomm / MediaTek) | `manga109_bubble_int8.onnx` |
-| **Text Line Detection** | `manga_det_960_fp16.tflite` (PaddleDet) | **LiteRT NPU** (Qualcomm / MediaTek) | `det/inference.onnx` (`CPU_XNNPACK`) |
+| **Text Line Detection** | `manga_det_960_fp16.tflite` (`PP-OCRv6_manga` v0.3) | **LiteRT NPU** (Qualcomm / MediaTek) | `det/inference.onnx` (`CPU_XNNPACK`) |
 | **OCR (JP Default)** | `charspot_v2_small.onnx` / `charspot_v2_nano.onnx` + `vocab.json` (CharSpot v2) | ONNX CPU (ORT disk cache) | — |
-| **OCR (Multi-lang)** | `manga_rec_{160..1600}_fp16.tflite` (PaddleOCR v6) | LiteRT GPU | `inference.onnx` (ONNX CPU) |
+| **OCR (ZH Default / Multi-lang)** | `manga_rec_{160..1600}_fp16.tflite` (`PP-OCRv6_manga` v0.3, 19,053 chars) | LiteRT GPU | `inference.onnx` (ONNX CPU) |
 | **OCR (Alt / Secondary)** | `mit48pxctc_ocr_int8.onnx` / ML Kit OCR | ONNX CPU (`+24 px` pad) / ML Kit | Optional LiteRT FP16 CPU (`models/ocr-48px-ctc/litert/`) |
 | **Inpainting** | `manga_lama_fused_fp16.tflite` / `aot_512_regen_gap_fp16.tflite` | LiteRT GPU + flat bypass | LiteRT CPU → Classical `FAST` |
-| **Colorization** | `manga_colorize_litert_fp16.tflite` / `manga_colorize_litert_npu_w8a16.tflite` | **LiteRT GPU FP16** (>50 dB, default) / **LiteRT NPU W8A16** (44 dB) | `manga_colorize_litert_w8a8.tflite` (LiteRT CPU W8, 42.8 dB) |
+| **Pre-Colorization Denoising** | `ffdnet_512_w8a8.tflite` (FFDNet `sigma=25`, `<= 1200 px` `INTER_AREA`) | **LiteRT NPU** (UINT8 I/O, on by default) | `ffdnet_512_fp16.tflite` (GPU) → `ffdnet_fp16.onnx` (CPU) |
+| **Colorization** | `manga_colorize_litert_fp16.tflite` / `manga_colorize_litert_npu_w8a16.tflite` | **LiteRT GPU FP16** (>50 dB, default) / **LiteRT NPU W8A16** | `manga_colorize_litert_w8a8.tflite` (LiteRT CPU W8) |
+| **Super-Resolution (2× / 4×)** | `*_w8a8.tflite` / `*_w8a16.tflite` (6 upscalers, 128×128 tiled) | **LiteRT NPU** (Qualcomm / MediaTek) | Bundled `*.onnx` FP32 (ONNX CPU) |
 | **Offline NMT (Optional)** | Fumeto | On-demand download (`SHA-256`) | Optional `-PincludeFumeto=true` |
 
 ---
@@ -99,7 +106,10 @@ Measured on-device on a **Redmi Note 13 Pro 5G** (`Xiaomi 2312DRA50G`, **Snapdra
 | **CharSpot v2 Small (JP Default)** | ONNX CPU (`model_fast.onnx`, 40-page JP avg: normal / dense) | ~0.44 s / ~1.32 s |
 | **PaddleOCR v6 Recognition (EN / JP / ZH)** | LiteRT GPU (`litert_gpu_delegate`, 30-page trilingual avg) | ~1.17 – 1.55 s |
 | **OCR 48px CTC INT8 (ZH / EN / JP)** | ONNX CPU (`+24 px` pad, 30-page trilingual avg) | ~5.39 – 10.17 s |
-| **Manga Colorization W8A8 (512×768)** | **LiteRT NPU** (`litert_npu_qualcomm`, 30-page avg) | ~1.13 – 1.23 s |
+| **FFDNet Screentone Denoising (`<= 1200 px`)** | **LiteRT NPU** (`litert_npu_qualcomm` W8A8, 10-page B&W avg) | ~0.50 – 0.53 s |
+| **Manga Colorization GPU FP16 + FFDNet (Default)** | **LiteRT GPU FP16** + **LiteRT NPU FFDNet** (10-page B&W avg) | ~2.18 s (~1.90 s w/o FFDNet) |
+| **Manga Colorization NPU W8A16 + FFDNet** | **LiteRT NPU** (`litert_npu_qualcomm`) + **NPU FFDNet** (10-page B&W avg) | ~2.27 s |
+| **Manga Colorization CPU W8 + FFDNet** | LiteRT XNNPACK CPU (4 threads) + **NPU FFDNet** (10-page B&W avg) | ~6.65 s |
 | **Inpainting — Classical `FAST`** | CPU (`BubbleMedianDiffusion` + Telea) | ~2.86 s |
 | **Inpainting — AOT-GAN 512 FP16** | LiteRT GPU (+ flat-bubble bypass) | ~6.37 s |
 | **Inpainting — Manga LaMa FP16** | LiteRT GPU (+ flat-bubble bypass) | ~9.79 s |
@@ -124,7 +134,7 @@ Measured on-device on a **Redmi Note 13 Pro 5G** (`Xiaomi 2312DRA50G`, **Snapdra
 Requires **JDK 21**, **Python 3** (for model provisioning if not already present), and the **Android SDK**.
 
 ```sh
-# Clean preview APK (arm64-v8a, without Fumeto, ~495 MB)
+# Clean preview APK (arm64-v8a, without Fumeto, ~400 MB)
 ./gradlew :app:assemblePreview
 
 # Optional: preview APK with Fumeto bundled

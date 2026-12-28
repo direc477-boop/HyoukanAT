@@ -30,16 +30,16 @@ python3 scripts/fetch_models.py
 | **Panel Detection** | `panel_detector_fp16.tflite` (LiteRT NPU Qualcomm / MediaTek → GPU → CPU) | `manga_panel_detector_int8.onnx` (ONNX) | NPU disk cache enabled. |
 | **Bubble Segmentation** | `bubble_segmenter_fp16.tflite` (LiteRT NPU Qualcomm / MediaTek → GPU → CPU) | `manga109_bubble_int8.onnx` (ONNX) | Produces `BubbleMaskRle` masks for oval text fitting & masked inpainting. |
 | **OCR — Line Detection** | `manga_det_960_fp16.tflite` (LiteRT NPU → GPU → CPU) | `paddle-v6-small/det/inference.onnx` (ONNX CPU) | NPU disk cache enabled. |
-| **OCR — Recognition** | `CharSpot v2 Small/Nano` (JP default), `PP-OCRv6` LiteRT (5 width buckets), `MangaOCR` (JP alt), `MIT 48px CTC`, `ML Kit` | `paddle-v6-small/inference.onnx` (ONNX) | `CharSpot v2 Small` (`model_fast.onnx`, Apache-2.0) is the default for Japanese blocks. |
+| **OCR — Recognition** | `CharSpot v2 Small/Nano` (JP default), `PP-OCRv6` v0.3 LiteRT (ZH default, 5 width buckets), `MIT 48px CTC`, `ML Kit` | `paddle-v6-small/inference.onnx` (ONNX) | `CharSpot v2 Small` (`model_fast.onnx`, Apache-2.0) is the default for Japanese; `PP-OCRv6` v0.3 (19,053 symbols) is the default for Chinese. |
 | **Inpainting** | `manga_lama_fused_fp16.tflite` / `aot_512_regen_gap_fp16.tflite` (LiteRT GPU) | Classical median diffusion / OpenCV Telea | Flat-bubble bypass avoids neural cost on solid-color bubbles. |
-| **Colorization** | `manga_colorize_litert_fp16.tflite` (LiteRT GPU FP16, >50 dB, default) / `manga_colorize_litert_npu_w8a16.tflite` (LiteRT NPU W8A16, 44 dB) | `manga_colorize_litert_w8a8.tflite` (LiteRT CPU W8, 42.8 dB) | Native NHWC, FFDNet/bilateral pre-denoising, interior white bubble protection, wide-spread tiling, chapter palette hints, and 8 MP Guided Joint-Bilateral AGSL combine. |
-| **Pre-Colorization Denoising (FFDNet)** | `ffdnet_512_w8a8.tflite` (LiteRT NPU 512×512 W8A8 UINT8) | `ffdnet_fp16.onnx` (ONNX CPU, ~5.0 s/page) → `ffdnet_512_fp16.tflite` | Optional screentone denoising (`sigma=25`) prior to colorization. |
+| **Colorization** | `manga_colorize_litert_fp16.tflite` (LiteRT GPU FP16, >50 dB, default) / `manga_colorize_litert_npu_w8a16.tflite` (LiteRT NPU W8A16) | `manga_colorize_litert_w8a8.tflite` (LiteRT CPU W8) | Native NHWC, upstream-aligned unconditioned default + signed `[-1, 1]` hints, 78% CIELAB `L*` relighting, sky-safe white bubble protection, wide-spread tiling, and 8 MP Guided Joint-Bilateral AGSL combine. |
+| **Pre-Colorization Denoising (FFDNet)** | `ffdnet_512_w8a8.tflite` (LiteRT NPU 512×512 W8A8 UINT8, ~0.53 s/page) | `ffdnet_512_fp16.tflite` (LiteRT GPU) → `ffdnet_fp16.onnx` (ONNX CPU) | Enabled by default on GPU/NPU tiers (`sigma=25`, exact `INTER_AREA <= 1200 px` box downscale) prior to colorization. |
 | **Super-Resolution Upscaling (2× / 4×)** | Generic `*_w8a8.tflite` (LiteRT NPU 128×128 tiles, UINT8 I/O) | Bundled `*.onnx` FP32 (ONNX CPU XNNPACK) | All 6 upscalers (`QuickSRNetLarge 4×`, `AnimeJaNai 2×`, `Ani4K 2×`, `SPAN 2×`, `RealESRGAN 2×/4×`) support universal Qualcomm/MediaTek JIT NPU (~1.78 s/page on `QuickSRNetLarge W8A8`). |
 | **Offline Translation (Optional)** | `fumeto/encoder.int8.onnx` + `decoder.int8.onnx` (ONNX) | Google Translate / ML Kit Translate | Downloaded on demand via `FumetoModelDownloader` unless `-PincludeFumeto=true`. |
 
 ---
 
-## Complete Model Inventory (50 Manifest Entries)
+## Complete Model Inventory (46 Manifest Entries)
 
 ### 1. Detection & Segmentation (5 files)
 
@@ -78,7 +78,7 @@ python3 scripts/fetch_models.py
 | `ocr/paddle-v6-small/litert/manga_rec_1600_fp16.tflite` | 10,733,732 | `982db4cc562457772c66cc1e276b6cb92ea52b04e5682020a4937bafe80fd6a6` | [Kellenok/PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga/resolve/d65838996a00ef6b1c73ca3a700d7a8c5fbbef8a/rec/manga_rec.onnx) (v0.3 via `convert_paddle_v6_litert.py`) | Apache-2.0 declared upstream. |
 | `ocr/paddle-v6-small/litert/PP-OCRv6_small_rec.txt` | 76,327 | `4f0f8971ecb95e3a4d278985d6eaac154413e81fda0b4c941db17389580e9e9b` | [Kellenok/PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga/resolve/d65838996a00ef6b1c73ca3a700d7a8c5fbbef8a/ppocrv6_dict.txt) (v0.3, 19,053 symbols) | Apache-2.0 (PaddleOCR). |
 
-### 4. Colorization & FFDNet Denoising (7 files)
+### 4. Colorization & FFDNet Denoising (6 files)
 
 | Local path (`app/src/main/assets/models/...`) | Size (bytes) | SHA-256 | Upstream source | License / Status |
 | --- | ---: | --- | --- | --- |
@@ -124,9 +124,9 @@ Local conversion scripts live under `scripts/converters/` with pinned dependenci
 
 - `convert_panel_detector.py` — 640×640 ONNX export + dynamic INT8 quantization + `[1, 8400, 6]` transpose for `manga_panel_detector_int8.onnx`.
 - `convert_bubble_segmenter.py` — 640×640 ONNX export + dynamic INT8 quantization for `manga109_bubble_int8.onnx`.
-- `convert_colorizer_int8.py` — INT8 quantization of `manga-colorize-fp16.onnx` using calibration pages in `scripts/converters/assets/colorizer_calib/`.
-- `convert_colorizer_litert.py` — clean native-NHWC (`[1, 768, 512, 5] -> [1, 768, 512, 3]`, zero-`GATHER`/zero-`NEG`/zero-`TRANSPOSE`) LiteRT exports of `manga-colorize-fp16.onnx` in `w8a16` (NPU 16-bit activations, 48.72 dB), `fp16` (GPU Delegate / HTP FP16), and `w8_dynamic` (XNNPACK CPU, 41.99 dB).
-- `convert_ocr48px_int8.py` — strips redundant initializer `Identity` wrappers from `mit48pxctc_ocr.onnx` and applies dynamic `QUInt8` quantization for `mit48pxctc_ocr_int8.onnx`.
+- `convert_colorizer_litert.py` — clean native-NHWC (`[1, 768, 512, 5] -> [1, 768, 512, 3]`, signed `[-1, 1]` hint calibration, zero-`GATHER`/zero-`NEG`/zero-`TRANSPOSE`) LiteRT exports of `manga-colorize-fp16.onnx` in `w8a16` (NPU 16-bit activations, 48.72 dB), `fp16` (GPU Delegate / HTP FP16, >50 dB), and `w8_dynamic` (XNNPACK CPU, 41.99 dB).
+- `convert_paddle_v6_litert.py` — exports `PP-OCRv6_manga` v0.3 detection (`manga_det_960_fp16.tflite`) and 5 static-width recognition buckets (`manga_rec_{160..1600}_fp16.tflite`) to Flex-free LiteRT FP16.
+- `convert_ocr48px_int8.py` / `convert_ocr48px_litert.py` — strips redundant initializer `Identity` wrappers from `mit48pxctc_ocr.onnx` for dynamic `QUInt8` ONNX export and optional static-bucket Flex-free LiteRT FP16 CPU exports (`192/384/768/1536`).
 - `convert_ffdnet.py` — exports `ffdnet_color.pth` (`sigma=25`) to `ffdnet_fp16.onnx`, `ffdnet_512_fp16.tflite`, and `ffdnet_512_w8a8.tflite`.
 - `convert_upscaler_onnx.py` / `convert_upscalers_w8a8.py` / `extract_quicksrnet.py` — exports all 6 upscalers to ONNX FP32 and generic LiteRT W8A8 (`UINT8` I/O) for universal Qualcomm/MediaTek NPU execution.
 - `extract_unigram_vocab.py` / `extract_spm_pieces.py` — extracts Fumeto encoder/decoder vocabulary files from Hugging Face tokenizer artifacts.

@@ -119,7 +119,9 @@ internal object AgslChromaCombiner {
             float2 uv = coord / max(uOrigSize, float2(1.0));
             float edgeDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
             float borderMask = 1.0 - smoothstep(0.02, 0.045, edgeDist);
-            float paperMask = uProtectPaper * borderMask * smoothstep(0.84, 0.94, gray);
+            float marginPaperMask = borderMask * smoothstep(0.84, 0.94, gray);
+            float interiorBubbleMask = smoothstep(0.972, 0.994, gray);
+            float paperMask = uProtectPaper * max(marginPaperMask, interiorBubbleMask);
             float chromaKeep = 1.0 - paperMask;
             float3 origLab = rgbToLab(orig);
             float3 colLab = rgbToLab(col);

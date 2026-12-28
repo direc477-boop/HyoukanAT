@@ -234,11 +234,13 @@ internal class LiteRtMangaColorizationEngine(
 
     private fun currentPostParams(): ColorizationPostParams {
         val prefs = preferences ?: return ColorizationPostParams()
-        val sat = ((prefs.colorizationSaturation() as? Preference<*>)?.get() as? Float) ?: 1.0f
+        val baseSat = ((prefs.colorizationSaturation() as? Preference<*>)?.get() as? Float) ?: 1.0f
+        val ffdnetActive = isFfdnetPreferred() && ffdnetEngine?.isAvailable() == true
+        val effectiveSat = if (ffdnetActive) baseSat * FFDNET_SATURATION_BOOST else baseSat
         val warmth = ((prefs.colorizationWarmth() as? Preference<*>)?.get() as? Float) ?: 0.0f
         val protect = ((prefs.colorizationProtectPaperMargins() as? Preference<*>)?.get() as? Boolean) ?: true
         return ColorizationPostParams(
-            saturation = sat.coerceIn(0.5f, 1.5f),
+            saturation = effectiveSat.coerceIn(0.5f, 1.5f),
             warmth = warmth.coerceIn(-0.5f, 0.5f),
             protectPaperMargins = protect,
         )
@@ -293,6 +295,7 @@ internal class LiteRtMangaColorizationEngine(
         const val MODEL_HEIGHT = 768
         const val STAMP = "MC_V2_LITERT_HQ_512x768"
         const val GPU_FP16_STAMP = "MC_V2_LITERT_GPU_FP16_512x768"
+        private const val FFDNET_SATURATION_BOOST = 1.25f
 
         fun createGpuFp16(
             context: Context,

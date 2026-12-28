@@ -70,4 +70,23 @@ class PageColorDetectorTest {
         val res = PageColorDetector.analyzePixels(pixels, w, h, stride = 1)
         assertTrue(res.isAlreadyColored, "Grayscale page with vivid spot color accent should be preserved: $res")
     }
+
+    @Test
+    fun `sparse colored illustration on pure white credit page is detected as already colored`() {
+        val w = 100
+        val h = 100
+        val pixels = IntArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            when {
+                // Small colored sprite (~6% of page) with warm beige + brown + blue accents on pure white
+                x in 40..59 && y in 40..54 -> (0xFF shl 24) or (210 shl 16) or (170 shl 8) or 110
+                x in 40..59 && y in 55..62 -> (0xFF shl 24) or (150 shl 16) or (95 shl 8) or 55
+                x in 45..54 && y in 63..69 -> (0xFF shl 24) or (90 shl 16) or (140 shl 8) or 210
+                else -> (0xFF shl 24) or (255 shl 16) or (255 shl 8) or 255
+            }
+        }
+        val res = PageColorDetector.analyzePixels(pixels, w, h, stride = 1)
+        assertTrue(res.isAlreadyColored, "Colored sprite on pure white paper should not be re-colorized: $res")
+    }
 }

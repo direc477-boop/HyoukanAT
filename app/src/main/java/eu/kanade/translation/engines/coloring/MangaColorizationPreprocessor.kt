@@ -63,7 +63,12 @@ internal object MangaColorizationPreprocessor {
         return planeFromGray(grayLFromArgb(pixels), source.width, source.height, workWidth, workHeight)
     }
 
-    /** Native-resolution FFDNet denoising before area-resampling into MCV2 work dimensions. */
+    /**
+     * Native-resolution FFDNet denoising before area-resampling into MCV2 work dimensions.
+     * Blends 60% FFDNet-denoised luminance with 40% original area-resampled luminance so
+     * screentone moire and dark-border halos are suppressed without over-flattening shading
+     * and washing out MCV2 chroma predictions.
+     */
     fun ffdnetGrayPlane(
         source: Bitmap,
         workWidth: Int,
@@ -72,9 +77,16 @@ internal object MangaColorizationPreprocessor {
     ): GrayPlane {
         require(workWidth > 0 && workHeight > 0) { "invalid work dimensions" }
         val denoisedGray = ffdnetEngine.denoise(source)
-        val work = AreaResampler.resample(denoisedGray, source.width, source.height, workWidth, workHeight)
-        val plane = FloatArray(work.size)
-        for (i in work.indices) plane[i] = (work[i].toInt() and 0xFF) / 255f
+        val denoisedWork = AreaResampler.resample(denoisedGray, source.width, source.height, workWidth, workHeight)
+        val origPixels = IntArray(source.width * source.height)
+        source.getPixels(origPixels, 0, source.width, 0, 0, source.width, source.height)
+        val origWork = AreaResampler.resample(grayLFromArgb(origPixels), source.width, source.height, workWidth, workHeight)
+        val plane = FloatArray(denoisedWork.size)
+        for (i in denoisedWork.indices) {
+            val d = (denoisedWork[i].toInt() and 0xFF) / 255f
+            val o = (origWork[i].toInt() and 0xFF) / 255f
+            plane[i] = (0.60f * d + 0.40f * o).coerceIn(0f, 1f)
+        }
         return GrayPlane(plane, score = 0f, smoothingApplied = true)
     }
 

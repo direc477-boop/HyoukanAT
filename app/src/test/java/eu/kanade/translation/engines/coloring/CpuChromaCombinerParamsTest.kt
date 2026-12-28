@@ -38,6 +38,31 @@ class CpuChromaCombinerParamsTest {
     }
 
     @Test
+    fun `pure white interior speech bubble stays neutral white when paper protection is enabled`() {
+        val w = 30
+        val h = 30
+        val orig = FloatArray(w * h * 3) { 0.996f } // pure white cleaned speech bubble
+        val colored = FloatArray(w * h * 3)
+        for (p in 0 until w * h) {
+            colored[p * 3] = 0.95f
+            colored[p * 3 + 1] = 0.88f
+            colored[p * 3 + 2] = 0.72f // unwanted cream/yellow tint
+        }
+
+        val protectedOut = CpuChromaCombiner.merge(
+            orig,
+            colored,
+            postParams = ColorizationPostParams(protectPaperMargins = true),
+            width = w,
+            height = h,
+        )
+
+        val centerOffset = (15 * w + 15) * 3
+        val spread = abs(protectedOut[centerOffset] - protectedOut[centerOffset + 2])
+        assertTrue(spread < 0.02f, "Pure white interior bubble should remain neutral white ($spread)")
+    }
+
+    @Test
     fun `warmth and saturation shift midtone color balance`() {
         val orig = floatArrayOf(0.55f, 0.55f, 0.55f)
         val colored = floatArrayOf(0.55f, 0.50f, 0.65f) // cool violet tint

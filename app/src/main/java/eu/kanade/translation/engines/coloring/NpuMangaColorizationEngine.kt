@@ -44,11 +44,13 @@ internal class NpuMangaColorizationEngine(
             if (preferences == null) {
                 ColorizationPostParams()
             } else {
-                val sat = ((preferences.colorizationSaturation() as? Preference<*>)?.get() as? Float) ?: 1.0f
+                val baseSat = ((preferences.colorizationSaturation() as? Preference<*>)?.get() as? Float) ?: 1.0f
+                val ffdnetActive = ((preferences.preferFfdnetDenoising() as? Preference<*>)?.get() as? Boolean) == true
+                val effectiveSat = if (ffdnetActive) baseSat * 1.25f else baseSat
                 val warmth = ((preferences.colorizationWarmth() as? Preference<*>)?.get() as? Float) ?: 0.0f
                 val protect = ((preferences.colorizationProtectPaperMargins() as? Preference<*>)?.get() as? Boolean) ?: true
                 ColorizationPostParams(
-                    saturation = sat.coerceIn(0.5f, 1.5f),
+                    saturation = effectiveSat.coerceIn(0.5f, 1.5f),
                     warmth = warmth.coerceIn(-0.5f, 0.5f),
                     protectPaperMargins = protect,
                 )

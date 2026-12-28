@@ -24,12 +24,17 @@ internal object PageColorDetector {
     private const val MIN_COLORFUL_RATIO = 0.12f
     private const val MIN_OCCUPIED_HUE_BINS = 3
     private const val MIN_CIRCULAR_HUE_STD_DEG = 20f
-    private const val ACCENT_MIN_CHROMA_255 = 72
-    private const val ACCENT_MIN_SATURATION = 0.55f
+    private const val ACCENT_MIN_CHROMA_255 = 96
+    private const val ACCENT_MIN_SATURATION = 0.65f
     private const val ACCENT_MIN_VALUE = 0.30f
-    private const val ACCENT_MIN_RATIO = 0.008f
+    private const val ACCENT_MIN_RATIO = 0.015f
     private const val ACCENT_MIN_NEUTRAL_RATIO = 0.55f
     private const val NEUTRAL_MAX_CHROMA_255 = 16
+    private const val PURE_WHITE_MIN_CHANNEL = 245
+    private const val SPARSE_ILLUSTRATION_MAX_NON_PAPER_RATIO = 0.35f
+    private const val SPARSE_ILLUSTRATION_MIN_COLORFUL_RATIO = 0.25f
+    private const val SPARSE_ILLUSTRATION_MIN_HUE_BINS = 2
+    private const val SPARSE_ILLUSTRATION_MIN_HUE_STD_DEG = 10f
 
     @Keep
     data class Result(
@@ -46,6 +51,7 @@ internal object PageColorDetector {
         val step = max(1, stride)
         val row = IntArray(w)
         var totalSamples = 0
+        var nonPaperSamples = 0
         var colorfulCount = 0
         var vividAccentCount = 0
         var neutralCount = 0
@@ -57,6 +63,7 @@ internal object PageColorDetector {
         while (y < h) {
             bitmap.getPixels(row, 0, w, 0, y, w, 1)
             var rowSamples = 0
+            var rowNonPaper = 0
             var rowAllGutter = true
             var rowColorful = 0
             var rowVivid = 0
@@ -71,6 +78,9 @@ internal object PageColorDetector {
                 val minC = min(r, min(g, b))
                 val chroma = maxC - minC
                 rowSamples++
+                if (minC < PURE_WHITE_MIN_CHANNEL) {
+                    rowNonPaper++
+                }
                 if (!(chroma <= 4 && (maxC >= 250 || maxC <= 5))) {
                     rowAllGutter = false
                 }
@@ -97,6 +107,7 @@ internal object PageColorDetector {
             }
             if (!(rowSamples >= 8 && rowAllGutter)) {
                 totalSamples += rowSamples
+                nonPaperSamples += rowNonPaper
                 colorfulCount += rowColorful
                 vividAccentCount += rowVivid
                 neutralCount += rowNeutral
@@ -110,6 +121,8 @@ internal object PageColorDetector {
         val colorfulRatio = colorfulCount.toFloat() / totalSamples.toFloat()
         val vividRatio = vividAccentCount.toFloat() / totalSamples.toFloat()
         val neutralRatio = neutralCount.toFloat() / totalSamples.toFloat()
+        val nonPaperRatio = nonPaperSamples.toFloat() / totalSamples.toFloat()
+        val nonPaperColorfulRatio = if (nonPaperSamples > 0) colorfulCount.toFloat() / nonPaperSamples.toFloat() else 0f
         val binThreshold = max(1, (colorfulCount * 0.02f).toInt())
         var occupiedBins = 0
         for (count in hueHist) {
@@ -120,9 +133,14 @@ internal object PageColorDetector {
         val circularStdDeg = Math.toDegrees(stdRad).toFloat()
 
         val hasSpotColorAccent = vividRatio >= ACCENT_MIN_RATIO && neutralRatio >= ACCENT_MIN_NEUTRAL_RATIO
+        val hasColoredSpriteOnWhitePaper = nonPaperSamples > 0 &&
+            nonPaperRatio <= SPARSE_ILLUSTRATION_MAX_NON_PAPER_RATIO &&
+            nonPaperColorfulRatio >= SPARSE_ILLUSTRATION_MIN_COLORFUL_RATIO &&
+            occupiedBins >= SPARSE_ILLUSTRATION_MIN_HUE_BINS &&
+            circularStdDeg >= SPARSE_ILLUSTRATION_MIN_HUE_STD_DEG
         val isColored = (colorfulRatio >= MIN_COLORFUL_RATIO &&
             occupiedBins >= MIN_OCCUPIED_HUE_BINS &&
-            circularStdDeg >= MIN_CIRCULAR_HUE_STD_DEG) || hasSpotColorAccent
+            circularStdDeg >= MIN_CIRCULAR_HUE_STD_DEG) || hasSpotColorAccent || hasColoredSpriteOnWhitePaper
 
         return Result(
             isAlreadyColored = isColored,
@@ -137,6 +155,7 @@ internal object PageColorDetector {
         if (width <= 0 || height <= 0 || pixels.isEmpty()) return Result(false, 0f, 0, 0f)
         val step = max(1, stride)
         var totalSamples = 0
+        var nonPaperSamples = 0
         var colorfulCount = 0
         var vividAccentCount = 0
         var neutralCount = 0
@@ -157,6 +176,9 @@ internal object PageColorDetector {
                 val minC = min(r, min(g, b))
                 val chroma = maxC - minC
                 totalSamples++
+                if (minC < PURE_WHITE_MIN_CHANNEL) {
+                    nonPaperSamples++
+                }
                 if (chroma <= NEUTRAL_MAX_CHROMA_255) {
                     neutralCount++
                 }
@@ -187,6 +209,8 @@ internal object PageColorDetector {
         val colorfulRatio = colorfulCount.toFloat() / totalSamples.toFloat()
         val vividRatio = vividAccentCount.toFloat() / totalSamples.toFloat()
         val neutralRatio = neutralCount.toFloat() / totalSamples.toFloat()
+        val nonPaperRatio = nonPaperSamples.toFloat() / totalSamples.toFloat()
+        val nonPaperColorfulRatio = if (nonPaperSamples > 0) colorfulCount.toFloat() / nonPaperSamples.toFloat() else 0f
         val binThreshold = max(1, (colorfulCount * 0.02f).toInt())
         var occupiedBins = 0
         for (count in hueHist) {
@@ -197,9 +221,14 @@ internal object PageColorDetector {
         val circularStdDeg = Math.toDegrees(stdRad).toFloat()
 
         val hasSpotColorAccent = vividRatio >= ACCENT_MIN_RATIO && neutralRatio >= ACCENT_MIN_NEUTRAL_RATIO
+        val hasColoredSpriteOnWhitePaper = nonPaperSamples > 0 &&
+            nonPaperRatio <= SPARSE_ILLUSTRATION_MAX_NON_PAPER_RATIO &&
+            nonPaperColorfulRatio >= SPARSE_ILLUSTRATION_MIN_COLORFUL_RATIO &&
+            occupiedBins >= SPARSE_ILLUSTRATION_MIN_HUE_BINS &&
+            circularStdDeg >= SPARSE_ILLUSTRATION_MIN_HUE_STD_DEG
         val isColored = (colorfulRatio >= MIN_COLORFUL_RATIO &&
             occupiedBins >= MIN_OCCUPIED_HUE_BINS &&
-            circularStdDeg >= MIN_CIRCULAR_HUE_STD_DEG) || hasSpotColorAccent
+            circularStdDeg >= MIN_CIRCULAR_HUE_STD_DEG) || hasSpotColorAccent || hasColoredSpriteOnWhitePaper
 
         return Result(
             isAlreadyColored = isColored,

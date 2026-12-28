@@ -194,18 +194,6 @@
       }
     },
     {
-      "path": "coloring/manga_colorize_int8.onnx",
-      "size_bytes": 31608669,
-      "sha256": "1b85c65679b0a1f151669808920d667668fb53965e0e77508b0edd04c5b3d2f6",
-      "source_url": "https://huggingface.co/Faridzar/manga-colorization-v2-onnx/resolve/main/manga-colorize-fp16.onnx",
-      "convert": {
-        "script": "scripts/converters/convert_colorizer_int8.py",
-        "source_filename": "manga-colorize-fp16.onnx",
-        "source_size_bytes": 61650260,
-        "source_sha256": "39660d0047ea6f1a0ddee6aa89054997f95ea566f4d56ff762f66dbcf1a1a7ef"
-      }
-    },
-    {
       "path": "coloring/manga_colorize_litert_w8a8.tflite",
       "size_bytes": 31854352,
       "sha256": "b8d2ed64eebea223f22467e9cd9c7e0b738f0ea91058c625b10d80602bdbd470",

@@ -4,6 +4,9 @@ import android.content.Context
 import java.io.File
 import java.security.MessageDigest
 
+/** Shared CPU thread cap for LiteRT/FFDNet colorization sessions. */
+internal val MANGA_COLORIZATION_ONNX_THREADS = minOf(4, maxOf(1, Runtime.getRuntime().availableProcessors()))
+
 /** Pure asset primitives shared by the MCV2 backends: digesting copy and file digest. */
 internal object MangaColorizationModelStore {
 

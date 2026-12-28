@@ -73,10 +73,10 @@ object HardwareAutoProfiler {
         val summary = when (tier) {
             HardwareTier.NPU_W8A8 ->
                 "NPU W8A8 detectada (${String.format("%.1f", totalRamGb)} GB RAM): " +
-                    "Balance AOT, Colorización NPU + FFDNet, QuickSR 4× W8A8 (~1.8 s/pág), OCR óptimo por idioma."
+                    "Balance AOT, Colorización LiteRT GPU FP16 (~1.9 s/pág), QuickSR 4× W8A8 (~1.8 s/pág), OCR óptimo por idioma."
             HardwareTier.MID_GPU_CPU ->
                 "Modo GPU/CPU (${String.format("%.1f", totalRamGb)} GB RAM): " +
-                    "Balance AOT, Colorización LiteRT INT8, AnimeJaNai 2×, OCR óptimo por idioma."
+                    "Balance AOT, Colorización LiteRT GPU FP16, AnimeJaNai 2×, OCR óptimo por idioma."
             HardwareTier.LOW_RAM_CPU ->
                 "Modo ahorro RAM (${String.format("%.1f", totalRamGb)} GB RAM): " +
                     "Inpainting Rápido, Colorización LiteRT INT8 (384 px), QuickSR 4×."
@@ -100,9 +100,11 @@ object HardwareAutoProfiler {
             HardwareTier.NPU_W8A8 -> {
                 preferences.translationInpaintingMode().set("BALANCE")
                 preferences.translationInpaintingNeuralModel().set(NeuralInpaintModel.AOT_GAN)
-                preferences.translationColorizationModel().set(ColorizationModel.MANGA_COLORIZATION_V2_NPU_W8A8)
+                // Prefer LiteRT GPU FP16 over NPU W8A16: identical ~1.9 s/page speed, higher fidelity (>50 dB),
+                // lower RAM, and 5 s init vs ~121 s JIT compilation on mid-range Snapdragon Hexagon NPU.
+                preferences.translationColorizationModel().set(ColorizationModel.MANGA_COLORIZATION_V2_LITERT_GPU_FP16)
                 preferences.colorizationQualityPreset().set(ColorizationQualityPreset.QUALITY)
-                preferences.preferFfdnetDenoising().set(true)
+                preferences.preferFfdnetDenoising().set(false)
                 preferences.translationUpscalingModel().set(UpscalingModel.QUICKSRNET_LARGE_4X)
             }
             HardwareTier.MID_GPU_CPU -> {
@@ -110,7 +112,7 @@ object HardwareAutoProfiler {
                 preferences.translationInpaintingNeuralModel().set(NeuralInpaintModel.AOT_GAN)
                 preferences.translationColorizationModel().set(ColorizationModel.MANGA_COLORIZATION_V2_LITERT_GPU_FP16)
                 preferences.colorizationQualityPreset().set(ColorizationQualityPreset.QUALITY)
-                preferences.preferFfdnetDenoising().set(true)
+                preferences.preferFfdnetDenoising().set(false)
                 preferences.translationUpscalingModel().set(UpscalingModel.ANIMEJANAI_HD_V3_COMPACT_2X)
             }
             HardwareTier.LOW_RAM_CPU -> {

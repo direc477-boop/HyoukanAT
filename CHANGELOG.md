@@ -14,6 +14,16 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 All notable changes since the fork merge of **[Houri](https://github.com/PineappleTwilight/komikku-pineapple)** (`v1.25.3`) and **[TachiyomiATVibe](https://github.com/KimreneOuk/TachiyomiATVibe)**.
 
+### [2026-12-27] — Colorization Optimization, LiteRT GPU FP16 Default & ONNX Colorizer Removal (-30.1 MB)
+#### Removed
+- **ONNX CPU Colorizer (`coloring/manga_colorize_int8.onnx`, 30.14 MB)**: removed `OnnxMangaColorizationEngine`, `MangaColorizationOnnxSession`, `ColorizationModel.MANGA_COLORIZATION_V2_ONNX_CPU`, and its manifest/asset/UI/ProGuard entries (replaced by `LiteRT GPU FP16` at 1.9 s/page and `LiteRT CPU W8A8` at 6.3 s/page — 7× faster with lower RAM than ONNX CPU's 45.8 s/page).
+#### Changed
+- **Default colorization backend (`ColorizationModel`, `HardwareAutoProfiler`, `TranslationOptions`)**: prioritized **`MANGA_COLORIZATION_V2_LITERT_GPU_FP16`** (>50 dB, ~1.90 s/page, 5.2 s init, 708 MB PSS) over `NPU W8A16` (whose LiteRT 2.3.2 JIT compilation takes ~121 s on Snapdragon 7s Gen 2 without a persistent compiler cache option in `Environment.Option`). Existing ONNX preferences automatically fall back to `MANGA_COLORIZATION_V2_LITERT_GPU_FP16`.
+#### Improved
+- **Pure-white speech bubble protection (`AgslChromaCombiner`, `CpuChromaCombiner`)**: extended `protectPaperMargins` with interior pure-white protection (`smoothstep(0.972, 0.994, gray)`), eliminating cream/blue tinting inside cleaned speech bubbles and dark-border halos while preserving bright skin tones (`gray <= 0.96`).
+- **FFDNet desaturation compensation (`MangaColorizationPreprocessor`, `LiteRtMangaColorizationEngine`, `NpuMangaColorizationEngine`)**: blended FFDNet-denoised luminance 60/40 with the original area-resampled plane and added a `1.25×` compensatory saturation multiplier when FFDNet is active, preserving clean bubbles/screentones without washing out colors.
+- **Color page auto-skip (`PageColorDetector`)**: tightened spot-color accent thresholds (`chroma >= 96`, `sat >= 0.65`, `ratio >= 1.5%`) to avoid skipping grayscale pages with muted accents, and added sparse colored-illustration detection on pure-white credit pages (`nonPaperRatio <= 35%`, `nonPaperColorfulRatio >= 25%`).
+
 ### [2026-12-27] — 30-Page Trilingual Audit Fixes (Chinese OCR Default, Script Detector, Bubble Contrast & Watermarks)
 #### Fixed
 - **Chinese → Japanese script-mismatch false overrides (`ScriptLanguageDetector`)**: page-level override from `CHINESE` to `JAPANESE` now requires at least 6 kana characters and ≥15% kana ratio over total CJK (`kana / (kana + han)`), preventing 2 stray Japanese SFX characters (e.g. `ベトッ`) or OCR confusions from flipping an entire Chinese manga page to `sl=ja`. Isolated pure-kana SFX blocks still resolve to Japanese via block-level detection (≥20% kana ratio).

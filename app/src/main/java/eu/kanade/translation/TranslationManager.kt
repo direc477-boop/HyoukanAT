@@ -19,7 +19,6 @@ import eu.kanade.translation.coordinator.TranslationSessionCoordinator
 import eu.kanade.translation.engines.coloring.FallbackColorizationEngine
 import eu.kanade.translation.engines.coloring.LiteRtMangaColorizationEngine
 import eu.kanade.translation.engines.coloring.NpuMangaColorizationEngine
-import eu.kanade.translation.engines.coloring.OnnxMangaColorizationEngine
 import eu.kanade.translation.engines.coloring.PageColorizationEngine
 import eu.kanade.translation.engines.inpainting.InpaintingHardwareOverride
 import eu.kanade.translation.engines.inpainting.litert.LiteRTMangaInpaintingEngine
@@ -231,7 +230,6 @@ class TranslationManager private constructor(
         translationPreferences.translationColorizationModel().get()
 
     private fun buildColorizationEngine(model: ColorizationModel): PageColorizationEngine = when (model) {
-        ColorizationModel.MANGA_COLORIZATION_V2_ONNX_CPU -> OnnxMangaColorizationEngine(context, translationPreferences)
         ColorizationModel.MANGA_COLORIZATION_V2_LITERT_INT8 -> LiteRtMangaColorizationEngine(context, translationPreferences)
         ColorizationModel.MANGA_COLORIZATION_V2_LITERT_GPU_FP16 -> FallbackColorizationEngine(
             primaryName = "MCV2-LiteRT-GPU-FP16",

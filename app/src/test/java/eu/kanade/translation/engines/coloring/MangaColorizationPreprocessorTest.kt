@@ -118,11 +118,16 @@ class MangaColorizationPreprocessorTest {
     }
 
     @Test
-    fun `ffdnet gray plane resamples native denoise to work dimensions and normalizes`() {
+    fun `ffdnet gray plane resamples native denoise and blends with original luminance`() {
         val ffdnetEngine = mockk<FfdnetDenoiserEngine>()
         val mockBitmap = mockk<Bitmap>()
         every { mockBitmap.width } returns 4
         every { mockBitmap.height } returns 4
+        every { mockBitmap.getPixels(any(), any(), any(), any(), any(), any(), any()) } answers {
+            val out = firstArg<IntArray>()
+            val grayArgb = (0xFF shl 24) or (200 shl 16) or (200 shl 8) or 200
+            out.fill(grayArgb)
+        }
         val nativeDenoised = ByteArray(16) { 128.toByte() }
         every { ffdnetEngine.denoise(mockBitmap) } returns nativeDenoised
 
@@ -136,7 +141,8 @@ class MangaColorizationPreprocessorTest {
         assertEquals(0.0f, result.score)
         assertEquals(true, result.smoothingApplied)
         assertEquals(4, result.plane.size)
-        assertEquals(128f / 255f, result.plane[0], 1e-4f)
+        val expected = 0.60f * (128f / 255f) + 0.40f * (200f / 255f)
+        assertEquals(expected, result.plane[0], 1e-4f)
     }
 
     @Test

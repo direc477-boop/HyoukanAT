@@ -45,7 +45,9 @@ internal object CpuChromaCombiner {
                 1f - smoothstep(BORDER_EDGE_LOW, BORDER_EDGE_HIGH, edgeDist)
             }
             val paperMask = if (postParams.protectPaperMargins) {
-                borderMask * smoothstep(PAPER_EDGE_LOW, PAPER_EDGE_HIGH, gray)
+                val marginMask = borderMask * smoothstep(PAPER_EDGE_LOW, PAPER_EDGE_HIGH, gray)
+                val interiorBubbleMask = smoothstep(INTERIOR_PAPER_LOW, INTERIOR_PAPER_HIGH, gray)
+                maxOf(marginMask, interiorBubbleMask)
             } else {
                 0f
             }
@@ -145,6 +147,8 @@ internal object CpuChromaCombiner {
     private const val INK_EDGE_HIGH = 0.45f
     private const val PAPER_EDGE_LOW = 0.84f
     private const val PAPER_EDGE_HIGH = 0.94f
+    private const val INTERIOR_PAPER_LOW = 0.972f
+    private const val INTERIOR_PAPER_HIGH = 0.994f
     private const val BORDER_EDGE_LOW = 0.02f
     private const val BORDER_EDGE_HIGH = 0.045f
 }

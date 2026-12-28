@@ -36,7 +36,6 @@
 -keep class eu.kanade.translation.engines.vision.ocr.PaddleOcrV6SmallEngine { *; }
 -keep class eu.kanade.translation.engines.coloring.NpuMangaColorizationEngine { *; }
 -keep class eu.kanade.translation.engines.coloring.LiteRtMangaColorizationEngine { *; }
--keep class eu.kanade.translation.engines.coloring.OnnxMangaColorizationEngine { *; }
 -keep class eu.kanade.translation.engines.coloring.PageColorDetector { *; }
 -keep class eu.kanade.translation.engines.coloring.PageColorDetector$* { *; }
 -keep class eu.kanade.translation.engines.runtime.onnx.DeviceCapability { *; }

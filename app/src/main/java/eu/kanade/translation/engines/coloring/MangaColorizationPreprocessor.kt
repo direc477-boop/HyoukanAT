@@ -64,10 +64,8 @@ internal object MangaColorizationPreprocessor {
     }
 
     /**
-     * Native-resolution FFDNet denoising before area-resampling into MCV2 work dimensions.
-     * Blends 60% FFDNet-denoised luminance with 40% original area-resampled luminance so
-     * screentone moire and dark-border halos are suppressed without over-flattening shading
-     * and washing out MCV2 chroma predictions.
+     * Upstream-faithful FFDNet denoising (`max(W, H) <= 1200` via `INTER_AREA`) followed by
+     * area-resampling directly into MCV2 work dimensions (`100%` denoised plane, zero raw screentone leak).
      */
     fun ffdnetGrayPlane(
         source: Bitmap,
@@ -76,16 +74,15 @@ internal object MangaColorizationPreprocessor {
         ffdnetEngine: FfdnetDenoiserEngine,
     ): GrayPlane {
         require(workWidth > 0 && workHeight > 0) { "invalid work dimensions" }
-        val denoisedGray = ffdnetEngine.denoise(source)
-        val denoisedWork = AreaResampler.resample(denoisedGray, source.width, source.height, workWidth, workHeight)
-        val origPixels = IntArray(source.width * source.height)
-        source.getPixels(origPixels, 0, source.width, 0, 0, source.width, source.height)
-        val origWork = AreaResampler.resample(grayLFromArgb(origPixels), source.width, source.height, workWidth, workHeight)
+        val denoised = ffdnetEngine.denoiseToPlane(source)
+        val denoisedWork = if (denoised.width == workWidth && denoised.height == workHeight) {
+            denoised.gray
+        } else {
+            AreaResampler.resample(denoised.gray, denoised.width, denoised.height, workWidth, workHeight)
+        }
         val plane = FloatArray(denoisedWork.size)
         for (i in denoisedWork.indices) {
-            val d = (denoisedWork[i].toInt() and 0xFF) / 255f
-            val o = (origWork[i].toInt() and 0xFF) / 255f
-            plane[i] = (0.60f * d + 0.40f * o).coerceIn(0f, 1f)
+            plane[i] = ((denoisedWork[i].toInt() and 0xFF) / 255f).coerceIn(0f, 1f)
         }
         return GrayPlane(plane, score = 0f, smoothingApplied = true)
     }
@@ -198,6 +195,9 @@ internal object MangaColorizationPreprocessor {
             }
         }
         for (hint in hints) {
+            val r = hintChannelFromRgb01(hint.r)
+            val g = hintChannelFromRgb01(hint.g)
+            val b = hintChannelFromRgb01(hint.b)
             for (dy in 0 until hint.size) {
                 val ty = content.top + hint.y + dy
                 if (ty !in 0 until targetHeight) continue
@@ -205,9 +205,9 @@ internal object MangaColorizationPreprocessor {
                     val tx = content.left + hint.x + dx
                     if (tx !in 0 until targetWidth) continue
                     val base = (ty * targetWidth + tx) * MCV2_CHANNELS
-                    out[base + 1] = hint.r.coerceIn(0f, 1f)
-                    out[base + 2] = hint.g.coerceIn(0f, 1f)
-                    out[base + 3] = hint.b.coerceIn(0f, 1f)
+                    out[base + 1] = r
+                    out[base + 2] = g
+                    out[base + 3] = b
                     out[base + 4] = 1f
                 }
             }
@@ -229,9 +229,9 @@ internal object MangaColorizationPreprocessor {
         val ch3 = planeSize * 3
         val ch4 = planeSize * 4
         for (hint in hints) {
-            val r = hint.r.coerceIn(0f, 1f)
-            val g = hint.g.coerceIn(0f, 1f)
-            val b = hint.b.coerceIn(0f, 1f)
+            val r = hintChannelFromRgb01(hint.r)
+            val g = hintChannelFromRgb01(hint.g)
+            val b = hintChannelFromRgb01(hint.b)
             for (dy in 0 until hint.size) {
                 val ty = offsetY + hint.y + dy
                 if (ty !in 0 until targetHeight) continue
@@ -248,6 +248,10 @@ internal object MangaColorizationPreprocessor {
             }
         }
     }
+
+    /** Maps RGB `[0, 1]` hint color to MCV2's signed conditioning domain `[-1, 1]` (`(c - 0.5) / 0.5`). */
+    internal fun hintChannelFromRgb01(channel: Float): Float =
+        channel.coerceIn(0f, 1f) * 2f - 1f
 
     private const val MCV2_CHANNELS = 5
 }

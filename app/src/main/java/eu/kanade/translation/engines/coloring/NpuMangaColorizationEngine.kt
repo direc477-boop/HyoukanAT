@@ -27,6 +27,7 @@ internal class NpuMangaColorizationEngine(
     private val ffdnetEngine: FfdnetDenoiserEngine? = null,
     private val preferFfdnetDenoising: () -> Boolean = { false },
     private val postParamsProvider: () -> ColorizationPostParams = { ColorizationPostParams() },
+    private val enableAutoPaletteHints: Boolean = false,
 ) : PageColorizationEngine {
 
     /** Production wiring: the Android context drives artifact, pre-check, and LiteRT. */
@@ -38,19 +39,17 @@ internal class NpuMangaColorizationEngine(
         deps = Dependencies.from(context),
         ffdnetEngine = ffdnetEngine ?: FfdnetDenoiserEngine(context),
         preferFfdnetDenoising = {
-            ((preferences?.preferFfdnetDenoising() as? Preference<*>)?.get() as? Boolean) == true
+            ((preferences?.preferFfdnetDenoising() as? Preference<*>)?.get() as? Boolean) ?: true
         },
         postParamsProvider = {
             if (preferences == null) {
                 ColorizationPostParams()
             } else {
                 val baseSat = ((preferences.colorizationSaturation() as? Preference<*>)?.get() as? Float) ?: 1.0f
-                val ffdnetActive = ((preferences.preferFfdnetDenoising() as? Preference<*>)?.get() as? Boolean) == true
-                val effectiveSat = if (ffdnetActive) baseSat * 1.25f else baseSat
                 val warmth = ((preferences.colorizationWarmth() as? Preference<*>)?.get() as? Float) ?: 0.0f
                 val protect = ((preferences.colorizationProtectPaperMargins() as? Preference<*>)?.get() as? Boolean) ?: true
                 ColorizationPostParams(
-                    saturation = effectiveSat.coerceIn(0.5f, 1.5f),
+                    saturation = baseSat.coerceIn(0.5f, 1.5f),
                     warmth = warmth.coerceIn(-0.5f, 0.5f),
                     protectPaperMargins = protect,
                 )
@@ -180,7 +179,11 @@ internal class NpuMangaColorizationEngine(
             ffdnetEngine = ffdnetEngine,
             logPrefix = "[Mcv2NpuColor]",
         )
-        val hints = paletteHints.selectSparseHints(preprocessed.plane, letterbox.width, letterbox.height)
+        val hints = if (enableAutoPaletteHints) {
+            paletteHints.selectSparseHints(preprocessed.plane, letterbox.width, letterbox.height)
+        } else {
+            emptyList()
+        }
         val input = MangaColorizationPreprocessor.grayNhwcFromGrayPlane(
             gray = preprocessed.plane,
             content = letterbox,
@@ -197,13 +200,15 @@ internal class NpuMangaColorizationEngine(
         check(output.any { it != 0f }) { "MCV2 NPU returned an all-zero image" }
 
         val cropped = MangaColorizationImageProcessing.cropRgb01Letterbox(output, letterbox, INPUT_WIDTH, INPUT_HEIGHT)
-        paletteHints.recordPagePalette(
-            grayPlane = preprocessed.plane,
-            coloredRgb01 = cropped,
-            width = letterbox.width,
-            height = letterbox.height,
-            interleavedRgb = true,
-        )
+        if (enableAutoPaletteHints) {
+            paletteHints.recordPagePalette(
+                grayPlane = preprocessed.plane,
+                coloredRgb01 = cropped,
+                width = letterbox.width,
+                height = letterbox.height,
+                interleavedRgb = true,
+            )
+        }
         val coloredWork = MangaColorizationImageProcessing.interleavedRgb01ToBitmap(
             cropped,
             letterbox.width,

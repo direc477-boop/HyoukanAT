@@ -39,7 +39,7 @@ data class TranslationSettingsState(
     val colorizationWarmth: Float = 0.0f,
     val colorizationSkipAlreadyColored: Boolean = true,
     val colorizationProtectPaperMargins: Boolean = true,
-    val preferFfdnetDenoising: Boolean = false,
+    val preferFfdnetDenoising: Boolean = true,
     val upscalingEnabled: Boolean = false,
     val upscalingModel: UpscalingModel = UpscalingModel.DEFAULT,
     val engineCategory: TranslationEngineCategory = TranslationEngineCategory.STANDARD,

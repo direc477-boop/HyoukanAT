@@ -184,4 +184,34 @@ class FfdnetDenoiserEngineTest {
             assertEquals(dim, expectedStart)
         }
     }
+
+    @Test
+    fun `denoiseGrayPlane caps long side at 1200px via INTER_AREA matching upstream denoiser`() {
+        val srcW = 1600
+        val srcH = 2400
+        val srcGray = ByteArray(srcW * srcH) { 180.toByte() }
+        var passedW = 0
+        var passedH = 0
+        val session = FakeSession(
+            onRun = { input, h, w ->
+                passedH = h
+                passedW = w
+                FloatArray(h * w) { idx -> input[idx] }
+            },
+        )
+        val engine = FfdnetDenoiserEngine(
+            FfdnetDenoiserEngine.Dependencies(
+                resolveModel = { File("unused") },
+                openSession = { session },
+            ),
+        )
+
+        val denoised = engine.denoiseGrayPlane(session, srcGray, srcW, srcH)
+        assertEquals(800, passedW)
+        assertEquals(1200, passedH)
+        assertEquals(800, denoised.width)
+        assertEquals(1200, denoised.height)
+        assertEquals(800 * 1200, denoised.gray.size)
+        assertEquals(180, denoised.gray[0].toInt() and 0xFF)
+    }
 }

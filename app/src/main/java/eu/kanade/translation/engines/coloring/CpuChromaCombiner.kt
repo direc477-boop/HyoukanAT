@@ -2,10 +2,11 @@ package eu.kanade.translation.engines.coloring
 
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.sqrt
 
 /**
- * CPU twin of AgslChromaCombiner's Variant C combine + edge-guided Joint Bilateral chroma filter:
- * Rec.601 gray -> smoothstep(0.12, 0.45) ink protection -> strength-scaled L mix; edge-snapped a/b
+ * CPU twin of AgslChromaCombiner's combine + edge-guided Joint Bilateral chroma filter:
+ * Rec.601 gray -> smoothstep(0.12, 0.38) ink protection -> strength-scaled L mix; edge-snapped a/b
  * from the work layer; output clamped to [0,1].
  */
 internal object CpuChromaCombiner {
@@ -46,7 +47,13 @@ internal object CpuChromaCombiner {
             }
             val paperMask = if (postParams.protectPaperMargins) {
                 val marginMask = borderMask * smoothstep(PAPER_EDGE_LOW, PAPER_EDGE_HIGH, gray)
-                val interiorBubbleMask = smoothstep(INTERIOR_PAPER_LOW, INTERIOR_PAPER_HIGH, gray)
+                val colL = coloredLab[offset]
+                val colA = coloredLab[offset + 1]
+                val colB = coloredLab[offset + 2]
+                val colChroma = sqrt(colA * colA + colB * colB)
+                val modelResidualWhite = smoothstep(MODEL_WHITE_L_LOW, MODEL_WHITE_L_HIGH, colL) *
+                    (1f - smoothstep(MODEL_RESIDUAL_CHROMA_LOW, MODEL_RESIDUAL_CHROMA_HIGH, colChroma))
+                val interiorBubbleMask = smoothstep(INTERIOR_PAPER_LOW, INTERIOR_PAPER_HIGH, gray) * modelResidualWhite
                 maxOf(marginMask, interiorBubbleMask)
             } else {
                 0f
@@ -144,11 +151,15 @@ internal object CpuChromaCombiner {
     }
 
     private const val INK_EDGE_LOW = 0.12f
-    private const val INK_EDGE_HIGH = 0.45f
+    private const val INK_EDGE_HIGH = 0.38f
     private const val PAPER_EDGE_LOW = 0.84f
     private const val PAPER_EDGE_HIGH = 0.94f
-    private const val INTERIOR_PAPER_LOW = 0.972f
-    private const val INTERIOR_PAPER_HIGH = 0.994f
+    private const val INTERIOR_PAPER_LOW = 0.985f
+    private const val INTERIOR_PAPER_HIGH = 0.996f
+    private const val MODEL_WHITE_L_LOW = 85.0f
+    private const val MODEL_WHITE_L_HIGH = 89.0f
+    private const val MODEL_RESIDUAL_CHROMA_LOW = 23.5f
+    private const val MODEL_RESIDUAL_CHROMA_HIGH = 28.0f
     private const val BORDER_EDGE_LOW = 0.02f
     private const val BORDER_EDGE_HIGH = 0.045f
 }

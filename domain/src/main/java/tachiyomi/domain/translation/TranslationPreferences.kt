@@ -155,11 +155,10 @@ class TranslationPreferences(
     fun colorizationProtectPaperMargins() = preferenceStore.getBoolean("colorization_protect_paper_margins", true)
 
     /**
-     * Opt-in FFDNet denoising preprocessing before colorization.
-     * When true, replaces the gated bilateral filter with native-resolution FFDNet sigma=25
-     * (faithful to original qweasdd recipe, slower).
+     * FFDNet denoising preprocessing before colorization (`max(W, H) <= 1200`, `sigma=25`).
+     * Enabled by default so screentone removal matches the upstream `qweasdd/manga-colorization-v2` recipe.
      */
-    fun preferFfdnetDenoising() = preferenceStore.getBoolean("prefer_ffdnet_denoising", false)
+    fun preferFfdnetDenoising() = preferenceStore.getBoolean("prefer_ffdnet_denoising", true)
 
     /**
      * Master gate for on-device page upscaling. Default OFF.

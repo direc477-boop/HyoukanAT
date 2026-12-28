@@ -104,7 +104,7 @@ object HardwareAutoProfiler {
                 // lower RAM, and 5 s init vs ~121 s JIT compilation on mid-range Snapdragon Hexagon NPU.
                 preferences.translationColorizationModel().set(ColorizationModel.MANGA_COLORIZATION_V2_LITERT_GPU_FP16)
                 preferences.colorizationQualityPreset().set(ColorizationQualityPreset.QUALITY)
-                preferences.preferFfdnetDenoising().set(false)
+                preferences.preferFfdnetDenoising().set(true)
                 preferences.translationUpscalingModel().set(UpscalingModel.QUICKSRNET_LARGE_4X)
             }
             HardwareTier.MID_GPU_CPU -> {
@@ -112,7 +112,7 @@ object HardwareAutoProfiler {
                 preferences.translationInpaintingNeuralModel().set(NeuralInpaintModel.AOT_GAN)
                 preferences.translationColorizationModel().set(ColorizationModel.MANGA_COLORIZATION_V2_LITERT_GPU_FP16)
                 preferences.colorizationQualityPreset().set(ColorizationQualityPreset.QUALITY)
-                preferences.preferFfdnetDenoising().set(false)
+                preferences.preferFfdnetDenoising().set(true)
                 preferences.translationUpscalingModel().set(UpscalingModel.ANIMEJANAI_HD_V3_COMPACT_2X)
             }
             HardwareTier.LOW_RAM_CPU -> {

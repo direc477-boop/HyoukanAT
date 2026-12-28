@@ -383,9 +383,9 @@ def build_representative_dataset(
                 for k, (py, px) in enumerate(chosen):
                     if py + 2 <= height and px + 2 <= width:
                         r, gr, b = palette[k % len(palette)]
-                        t_hint[0, py : py + 2, px : px + 2, 1] = r
-                        t_hint[0, py : py + 2, px : px + 2, 2] = gr
-                        t_hint[0, py : py + 2, px : px + 2, 3] = b
+                        t_hint[0, py : py + 2, px : px + 2, 1] = r * 2.0 - 1.0
+                        t_hint[0, py : py + 2, px : px + 2, 2] = gr * 2.0 - 1.0
+                        t_hint[0, py : py + 2, px : px + 2, 3] = b * 2.0 - 1.0
                         t_hint[0, py : py + 2, px : px + 2, 4] = 1.0
             samples.append(t_hint)
 

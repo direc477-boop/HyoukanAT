@@ -14,6 +14,12 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 All notable changes since the fork merge of **[Houri](https://github.com/PineappleTwilight/komikku-pineapple)** (`v1.25.3`) and **[TachiyomiATVibe](https://github.com/KimreneOuk/TachiyomiATVibe)**.
 
+### [2026-12-28] — Upstream Manga-Colorization-v2 Visual Parity (Hints `[-1, 1]`, FFDNet `1200 px`, CIELAB `L*` & Sky Preservation)
+#### Fixed
+- **Signed `[-1, 1]` hint normalization & clean unconditioned default (`MangaColorizationPreprocessor`, `LiteRtMangaColorizationEngine`, `NpuMangaColorizationEngine`, `convert_colorizer_litert.py`)**: mapped `ch1..ch3` hint RGB from `[0, 1]` to upstream MCV2's `[-1, 1]` conditioning range (`c * 2 - 1`) and disabled blind luminance-band cross-page/cross-tile hint injection by default (`ch1..ch4 = 0`, matching `qweasdd/manga-colorization-v2` automatic inference).
+- **Upstream FFDNet `1200 px` `INTER_AREA` scale & 100% clean output (`FfdnetDenoiserEngine`, `MangaColorizationPreprocessor`, `TranslationPreferences`, `HardwareAutoProfiler`)**: downscaled pages above `1200 px` via exact `AreaResampler` (`cv2.INTER_AREA`) before FFDNet (`sigma = 25`, ~2× faster at ~6 tiles/page), removed the `60/40` raw screentone blend and artificial `1.25×` saturation multiplier, and enabled `preferFfdnetDenoising` by default on `NPU_W8A8` and `MID_GPU_CPU` tiers.
+- **CIELAB lightness relighting & model-intent white mask (`AgslChromaCombiner`, `CpuChromaCombiner`, `MangaColorizationImageProcessing`)**: raised `INK_SHADING_STRENGTH` from `0.35f` to `0.78f` (`smoothstep(0.12, 0.38, gray)`), keeping 100% crisp 8 MP black ink (`gray <= 0.12`) while adopting generator lightness across screentones/midtones, and gated `interiorBubbleMask` (`gray >= 0.985`) on residual near-white predictions (`colLab.L >= 85..89`, `chroma < 23.5..28`) so speech bubbles stay neutral white without bleaching colored skies or glowing highlights.
+
 ### [2026-12-27] — Colorization Optimization, LiteRT GPU FP16 Default & ONNX Colorizer Removal (-30.1 MB)
 #### Removed
 - **ONNX CPU Colorizer (`coloring/manga_colorize_int8.onnx`, 30.14 MB)**: removed `OnnxMangaColorizationEngine`, `MangaColorizationOnnxSession`, `ColorizationModel.MANGA_COLORIZATION_V2_ONNX_CPU`, and its manifest/asset/UI/ProGuard entries (replaced by `LiteRT GPU FP16` at 1.9 s/page and `LiteRT CPU W8A8` at 6.3 s/page — 7× faster with lower RAM than ONNX CPU's 45.8 s/page).

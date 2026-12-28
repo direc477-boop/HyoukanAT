@@ -14,18 +14,20 @@ import tachiyomi.core.common.util.system.logcat
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
  * On-device FFDNet denoising engine for pre-colorization screentone removal.
- * Runs FFDNet (sigma=25 baked) at native resolution before area-resampling.
+ * Matches upstream `qweasdd/manga-colorization-v2` (`denoising/denoiser.py`):
+ * area-downscales images above [MAX_DENOISE_LONG_SIDE] (`1200 px`) before running FFDNet (`sigma=25` baked)
+ * so coarse screentone dots fall inside FFDNet's receptive field and dissolve cleanly.
  *
  * Runtime priority:
  * 1. Generic static-tile LiteRT W8A8 (`ffdnet_512_w8a8.tflite`: Qualcomm/MediaTek NPU UINT8 I/O -> GPU -> CPU XNNPACK).
- * 2. Dynamic-shape ONNX FP16 (`ffdnet_fp16.onnx`: CPU XNNPACK, ~5.0 s/page — preferred over slow FP16 LiteRT).
- * 3. Generic static-tile LiteRT FP16 (`ffdnet_512_fp16.tflite`: low-RAM fallback).
+ * 2. Generic static-tile LiteRT FP16 (`ffdnet_512_fp16.tflite`: GPU OpenCL/GLES).
+ * 3. Dynamic-shape ONNX FP16 (`ffdnet_fp16.onnx`: CPU fallback).
  */
 internal class FfdnetDenoiserEngine(
     private val deps: Dependencies,
@@ -59,11 +61,23 @@ internal class FfdnetDenoiserEngine(
         }
     }
 
+    internal class DenoisedPlane(
+        val gray: ByteArray,
+        val width: Int,
+        val height: Int,
+    )
+
     fun initializationError(): String? = initError
 
-    /** Denoises [source] at native resolution, returning a row-major unsigned uint8 grayscale byte array. */
+    /**
+     * Denoises [source] at upstream MCV2 scale (`max(width, height) <= 1200` via exact `INTER_AREA`),
+     * returning the denoised uint8 grayscale plane at its working dimensions without redundant upscaling.
+     */
     @Synchronized
-    fun denoise(source: Bitmap): ByteArray {
+    fun denoiseToPlane(
+        source: Bitmap,
+        maxLongSide: Int = MAX_DENOISE_LONG_SIDE,
+    ): DenoisedPlane {
         val active = session ?: run {
             check(isAvailable()) { initError ?: "FFDNet denoiser session unavailable" }
             checkNotNull(session)
@@ -71,37 +85,104 @@ internal class FfdnetDenoiserEngine(
         val width = source.width
         val height = source.height
         require(width > 0 && height > 0) { "invalid source bitmap dimensions: ${width}x$height" }
-
-        val maxPixels = 2_500_000L
-        val pixelCount = width.toLong() * height.toLong()
-        if (pixelCount > maxPixels) {
-            val scale = sqrt(maxPixels.toDouble() / pixelCount.toDouble())
-            val workW = (width * scale).roundToInt().coerceAtLeast(2)
-            val workH = (height * scale).roundToInt().coerceAtLeast(2)
-            val scaled = Bitmap.createScaledBitmap(source, workW, workH, true)
-            val scaledGray = try {
-                val scaledPixels = IntArray(workW * workH)
-                scaled.getPixels(scaledPixels, 0, workW, 0, 0, workW, workH)
-                denoisePixels(active, scaledPixels, workW, workH)
-            } finally {
-                if (scaled !== source && !scaled.isRecycled) scaled.recycle()
-            }
-            val out = ByteArray(width * height)
-            for (y in 0 until height) {
-                val sy = (y.toLong() * workH / height).toInt().coerceIn(0, workH - 1)
-                val srcRow = sy * workW
-                val dstRow = y * width
-                for (x in 0 until width) {
-                    val sx = (x.toLong() * workW / width).toInt().coerceIn(0, workW - 1)
-                    out[dstRow + x] = scaledGray[srcRow + sx]
-                }
-            }
-            return out
-        }
-
         val pixels = IntArray(width * height)
         source.getPixels(pixels, 0, width, 0, 0, width, height)
-        return denoisePixels(active, pixels, width, height)
+        val srcGray = MangaColorizationPreprocessor.grayLFromArgb(pixels)
+        return denoiseGrayPlane(active, srcGray, width, height, maxLongSide)
+    }
+
+    /** Denoises [source] and returns a row-major unsigned uint8 grayscale byte array at native [source] dims. */
+    @Synchronized
+    fun denoise(source: Bitmap): ByteArray {
+        val denoised = denoiseToPlane(source)
+        if (denoised.width == source.width && denoised.height == source.height) {
+            return denoised.gray
+        }
+        return AreaResampler.resample(denoised.gray, denoised.width, denoised.height, source.width, source.height)
+    }
+
+    /**
+     * Pure JVM-testable grayscale plane denoise with `INTER_AREA` downscale to [maxLongSide] (`1200 px`),
+     * matching `FFDNetDenoiser.get_denoised_image(im, resize=True)` in `qweasdd/manga-colorization-v2`.
+     */
+    internal fun denoiseGrayPlane(
+        activeSession: Dependencies.Session,
+        srcGray: ByteArray,
+        srcWidth: Int,
+        srcHeight: Int,
+        maxLongSide: Int = MAX_DENOISE_LONG_SIDE,
+    ): DenoisedPlane {
+        require(srcWidth > 0 && srcHeight > 0) { "invalid dimensions: ${srcWidth}x$srcHeight" }
+        require(srcGray.size == srcWidth * srcHeight) { "gray buffer size mismatch" }
+        require(maxLongSide >= 2) { "maxLongSide must be >= 2" }
+
+        val longSide = max(srcWidth, srcHeight)
+        val workW: Int
+        val workH: Int
+        val workGray: ByteArray
+        if (longSide > maxLongSide) {
+            val scale = maxLongSide.toDouble() / longSide.toDouble()
+            workW = (srcWidth * scale).roundToInt().coerceAtLeast(2)
+            workH = (srcHeight * scale).roundToInt().coerceAtLeast(2)
+            workGray = AreaResampler.resample(srcGray, srcWidth, srcHeight, workW, workH)
+        } else {
+            workW = srcWidth
+            workH = srcHeight
+            workGray = srcGray
+        }
+
+        val padW = workW % 2 != 0
+        val padH = workH % 2 != 0
+        val evenW = if (padW) workW + 1 else workW
+        val evenH = if (padH) workH + 1 else workH
+        val planeSize = evenW * evenH
+
+        val input = FloatArray(3 * planeSize)
+        val gOffset = planeSize
+        val bOffset = 2 * planeSize
+
+        for (y in 0 until workH) {
+            val srcRow = y * workW
+            val dstRow = y * evenW
+            for (x in 0 until workW) {
+                val v = (workGray[srcRow + x].toInt() and 0xFF) / 255f
+                val dstIdx = dstRow + x
+                input[dstIdx] = v
+                input[dstIdx + gOffset] = v
+                input[dstIdx + bOffset] = v
+            }
+            if (padW) {
+                val lastV = input[dstRow + (workW - 1)]
+                val padIdx = dstRow + workW
+                input[padIdx] = lastV
+                input[padIdx + gOffset] = lastV
+                input[padIdx + bOffset] = lastV
+            }
+        }
+        if (padH) {
+            val lastRow = (workH - 1) * evenW
+            val padRow = workH * evenW
+            for (x in 0 until evenW) {
+                val lastV = input[lastRow + x]
+                input[padRow + x] = lastV
+                input[padRow + x + gOffset] = lastV
+                input[padRow + x + bOffset] = lastV
+            }
+        }
+
+        val output = activeSession.run(input, evenHeight = evenH, evenWidth = evenW)
+        check(output.size >= planeSize) { "FFDNet output smaller than expected plane size $planeSize" }
+
+        val outGray = ByteArray(workW * workH)
+        for (y in 0 until workH) {
+            val outRow = y * evenW
+            val grayRow = y * workW
+            for (x in 0 until workW) {
+                val v = output[outRow + x]
+                outGray[grayRow + x] = (v.coerceIn(0f, 1f) * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+            }
+        }
+        return DenoisedPlane(outGray, workW, workH)
     }
 
     /** Pure pixel array denoise, testable without Bitmap allocations. */
@@ -262,7 +343,11 @@ internal class FfdnetDenoiserEngine(
                             val srcRow = (ys.cropStart + y) * TILE_SIDE + xs.cropStart
                             val dstRow = (ys.dstStart + y) * evenWidth + xs.dstStart
                             for (x in 0 until cropW) {
-                                outputPlane[dstRow + x] = (tileOutBytes[(srcRow + x) * 3].toInt() and 0xFF) / 255f
+                                val off = (srcRow + x) * 3
+                                val r = tileOutBytes[off].toInt() and 0xFF
+                                val g = tileOutBytes[off + 1].toInt() and 0xFF
+                                val b = tileOutBytes[off + 2].toInt() and 0xFF
+                                outputPlane[dstRow + x] = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
                             }
                         }
                     } else {
@@ -287,7 +372,9 @@ internal class FfdnetDenoiserEngine(
                             val srcRow = (ys.cropStart + y) * TILE_SIDE + xs.cropStart
                             val dstRow = (ys.dstStart + y) * evenWidth + xs.dstStart
                             for (x in 0 until cropW) {
-                                outputPlane[dstRow + x] = tileOut[(srcRow + x) * 3]
+                                val off = (srcRow + x) * 3
+                                outputPlane[dstRow + x] =
+                                    0.299f * tileOut[off] + 0.587f * tileOut[off + 1] + 0.114f * tileOut[off + 2]
                             }
                         }
                     }
@@ -461,9 +548,17 @@ internal class FfdnetDenoiserEngine(
                 val outTensor = results[0] as OnnxTensor
                 val fb = outTensor.floatBuffer
                 val count = fb.capacity()
-                FloatArray(count).also {
+                val raw = FloatArray(count).also {
                     fb.position(0)
                     fb.get(it)
+                }
+                val planeSize = evenHeight * evenWidth
+                if (count >= planeSize * 3) {
+                    FloatArray(planeSize) { idx ->
+                        0.299f * raw[idx] + 0.587f * raw[planeSize + idx] + 0.114f * raw[2 * planeSize + idx]
+                    }
+                } else {
+                    raw
                 }
             } finally {
                 results.close()
@@ -489,5 +584,10 @@ internal class FfdnetDenoiserEngine(
                 return OrtFfdnetSession(built)
             }
         }
+    }
+
+    internal companion object {
+        /** Upstream `qweasdd/manga-colorization-v2` FFDNet spatial cap (`max(H, W) <= 1200`). */
+        const val MAX_DENOISE_LONG_SIDE = 1200
     }
 }

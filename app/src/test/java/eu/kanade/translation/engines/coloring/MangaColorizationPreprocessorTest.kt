@@ -118,18 +118,13 @@ class MangaColorizationPreprocessorTest {
     }
 
     @Test
-    fun `ffdnet gray plane resamples native denoise and blends with original luminance`() {
+    fun `ffdnet gray plane resamples denoised plane directly without raw screentone bleed`() {
         val ffdnetEngine = mockk<FfdnetDenoiserEngine>()
         val mockBitmap = mockk<Bitmap>()
         every { mockBitmap.width } returns 4
         every { mockBitmap.height } returns 4
-        every { mockBitmap.getPixels(any(), any(), any(), any(), any(), any(), any()) } answers {
-            val out = firstArg<IntArray>()
-            val grayArgb = (0xFF shl 24) or (200 shl 16) or (200 shl 8) or 200
-            out.fill(grayArgb)
-        }
-        val nativeDenoised = ByteArray(16) { 128.toByte() }
-        every { ffdnetEngine.denoise(mockBitmap) } returns nativeDenoised
+        val denoisedPlane = FfdnetDenoiserEngine.DenoisedPlane(ByteArray(16) { 128.toByte() }, 4, 4)
+        every { ffdnetEngine.denoiseToPlane(mockBitmap) } returns denoisedPlane
 
         val result = MangaColorizationPreprocessor.ffdnetGrayPlane(
             source = mockBitmap,
@@ -141,12 +136,12 @@ class MangaColorizationPreprocessorTest {
         assertEquals(0.0f, result.score)
         assertEquals(true, result.smoothingApplied)
         assertEquals(4, result.plane.size)
-        val expected = 0.60f * (128f / 255f) + 0.40f * (200f / 255f)
+        val expected = 128f / 255f
         assertEquals(expected, result.plane[0], 1e-4f)
     }
 
     @Test
-    fun `gray plane packs into native NHWC with paper-white pad and sparse 2x2 color hints`() {
+    fun `gray plane packs into native NHWC with paper-white pad and signed -1 to 1 sparse 2x2 color hints`() {
         val content = MangaColorizationLetterbox(width = 3, height = 3, left = 1, top = 1)
         val gray = FloatArray(9) { idx -> (idx + 1) * 0.1f }
         val hints = listOf(
@@ -165,12 +160,12 @@ class MangaColorizationPreprocessorTest {
         assertEquals(0f, packed[1], 1e-6f)
         assertEquals(0f, packed[4], 1e-6f)
 
-        // Content origin lands at target (1, 1): hinted 2x2 patch covers (1,1)..(2,2)
+        // Content origin lands at target (1, 1): hinted 2x2 patch covers (1,1)..(2,2) in [-1, 1]
         val p11 = (1 * 5 + 1) * 5
         assertEquals(0.1f, packed[p11], 1e-6f)
-        assertEquals(0.9f, packed[p11 + 1], 1e-6f)
-        assertEquals(0.4f, packed[p11 + 2], 1e-6f)
-        assertEquals(0.2f, packed[p11 + 3], 1e-6f)
+        assertEquals(0.8f, packed[p11 + 1], 1e-6f)
+        assertEquals(-0.2f, packed[p11 + 2], 1e-6f)
+        assertEquals(-0.6f, packed[p11 + 3], 1e-6f)
         assertEquals(1.0f, packed[p11 + 4], 1e-6f)
 
         // Unhinted content pixel at content (2, 2) -> target (3, 3): ch0 = 0.9f, ch4 mask = 0f
@@ -181,7 +176,7 @@ class MangaColorizationPreprocessorTest {
     }
 
     @Test
-    fun `packDirectNchwWithHints populates planar hint channels without letterbox offset`() {
+    fun `packDirectNchwWithHints populates signed -1 to 1 planar hint channels without letterbox offset`() {
         val gray = FloatArray(16) { 0.6f }
         val hints = listOf(
             ChapterColorPaletteHints.HintPatch(x = 1, y = 1, size = 2, r = 0.25f, g = 0.5f, b = 0.85f),
@@ -190,9 +185,9 @@ class MangaColorizationPreprocessorTest {
         assertEquals(16 * 5, nchw.size)
         val idx = 1 * 4 + 1
         assertEquals(0.6f, nchw[idx], 1e-6f)
-        assertEquals(0.25f, nchw[16 + idx], 1e-6f)
-        assertEquals(0.5f, nchw[32 + idx], 1e-6f)
-        assertEquals(0.85f, nchw[48 + idx], 1e-6f)
+        assertEquals(-0.5f, nchw[16 + idx], 1e-6f)
+        assertEquals(0.0f, nchw[32 + idx], 1e-6f)
+        assertEquals(0.7f, nchw[48 + idx], 1e-6f)
         assertEquals(1.0f, nchw[64 + idx], 1e-6f)
         assertEquals(0f, nchw[64 + 0], 1e-6f)
     }

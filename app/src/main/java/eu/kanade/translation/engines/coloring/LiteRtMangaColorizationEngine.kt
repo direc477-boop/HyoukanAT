@@ -25,6 +25,7 @@ internal class LiteRtMangaColorizationEngine(
     private val preferences: TranslationPreferences? = null,
     private val mode: Mode = Mode.CPU_W8_DYNAMIC,
     private val ffdnetEngine: FfdnetDenoiserEngine? = FfdnetDenoiserEngine(context),
+    private val enableAutoPaletteHints: Boolean = false,
 ) : PageColorizationEngine {
 
     @Keep
@@ -150,7 +151,11 @@ internal class LiteRtMangaColorizationEngine(
             ffdnetEngine = ffdnetEngine,
             logPrefix = "[LiteRtColor:${mode.name}]",
         )
-        val hints = paletteHints.selectSparseHints(preprocessed.plane, letterbox.width, letterbox.height)
+        val hints = if (enableAutoPaletteHints) {
+            paletteHints.selectSparseHints(preprocessed.plane, letterbox.width, letterbox.height)
+        } else {
+            emptyList()
+        }
         val input = MangaColorizationPreprocessor.grayNhwcFromGrayPlane(
             gray = preprocessed.plane,
             content = letterbox,
@@ -176,13 +181,15 @@ internal class LiteRtMangaColorizationEngine(
             MODEL_WIDTH,
             MODEL_HEIGHT,
         )
-        paletteHints.recordPagePalette(
-            grayPlane = preprocessed.plane,
-            coloredRgb01 = cropped,
-            width = letterbox.width,
-            height = letterbox.height,
-            interleavedRgb = true,
-        )
+        if (enableAutoPaletteHints) {
+            paletteHints.recordPagePalette(
+                grayPlane = preprocessed.plane,
+                coloredRgb01 = cropped,
+                width = letterbox.width,
+                height = letterbox.height,
+                interleavedRgb = true,
+            )
+        }
         val coloredWork = MangaColorizationImageProcessing.interleavedRgb01ToBitmap(
             cropped,
             letterbox.width,
@@ -230,17 +237,15 @@ internal class LiteRtMangaColorizationEngine(
     }
 
     private fun isFfdnetPreferred(): Boolean =
-        ((preferences?.preferFfdnetDenoising() as? Preference<*>)?.get() as? Boolean) == true
+        ((preferences?.preferFfdnetDenoising() as? Preference<*>)?.get() as? Boolean) ?: true
 
     private fun currentPostParams(): ColorizationPostParams {
         val prefs = preferences ?: return ColorizationPostParams()
         val baseSat = ((prefs.colorizationSaturation() as? Preference<*>)?.get() as? Float) ?: 1.0f
-        val ffdnetActive = isFfdnetPreferred() && ffdnetEngine?.isAvailable() == true
-        val effectiveSat = if (ffdnetActive) baseSat * FFDNET_SATURATION_BOOST else baseSat
         val warmth = ((prefs.colorizationWarmth() as? Preference<*>)?.get() as? Float) ?: 0.0f
         val protect = ((prefs.colorizationProtectPaperMargins() as? Preference<*>)?.get() as? Boolean) ?: true
         return ColorizationPostParams(
-            saturation = effectiveSat.coerceIn(0.5f, 1.5f),
+            saturation = baseSat.coerceIn(0.5f, 1.5f),
             warmth = warmth.coerceIn(-0.5f, 0.5f),
             protectPaperMargins = protect,
         )
@@ -295,7 +300,6 @@ internal class LiteRtMangaColorizationEngine(
         const val MODEL_HEIGHT = 768
         const val STAMP = "MC_V2_LITERT_HQ_512x768"
         const val GPU_FP16_STAMP = "MC_V2_LITERT_GPU_FP16_512x768"
-        private const val FFDNET_SATURATION_BOOST = 1.25f
 
         fun createGpuFp16(
             context: Context,

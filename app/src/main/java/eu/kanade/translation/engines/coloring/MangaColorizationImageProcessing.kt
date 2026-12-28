@@ -430,8 +430,9 @@ internal data class ColorizationPostParams(
     val protectPaperMargins: Boolean = true,
 )
 
-/** Ink-aware combine shading strength from the user's Variant C prototype. */
-internal const val INK_SHADING_STRENGTH = 0.35f
+/** Ink-aware combine shading strength: preserves 100% sharp black ink (gray <= 0.12) while adopting
+ *  upstream MCV2 generator lightness across screentones, midtones, and bright regions. */
+internal const val INK_SHADING_STRENGTH = 0.78f
 
 /** Errors that must never be swallowed by rendering fallbacks. */
 internal fun Throwable.isFatal(): Boolean = this is VirtualMachineError || this is ThreadDeath

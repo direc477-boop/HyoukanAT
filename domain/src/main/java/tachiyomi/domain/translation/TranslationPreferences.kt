@@ -360,6 +360,7 @@ class TranslationPreferences(
         fun defaultOcrModel(languageName: String): OcrModel {
             return when (languageName.uppercase()) {
                 "JAPANESE" -> OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL
+                "CHINESE" -> OcrModel.PADDLEOCR_V6_SMALL
                 else -> OcrModel.MLKIT
             }
         }

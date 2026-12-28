@@ -44,6 +44,36 @@ class ScriptLanguageDetectorTest {
     }
 
     @Test
+    fun `chinese page with stray japanese kana SFX stays chinese and only overrides pure kana block`() {
+        val chinesePageWithStrayKana = listOf(
+            "你好娜娜…美柑拜託我在她出門時幫忙顧家",
+            "我要去車站接芽亞回來前能請你幫我陪牠嗎？",
+            "哈…哈…這種把我全身纏起來黏糊糊的摸法…",
+            "每次…被頂到最裡面腦子就一片空白…小腹好熱…ロ酒",
+            "ベトッ",
+        )
+        val pageDefault = ScriptLanguageDetector.resolveSourceLanguage(
+            TextRecognizerLanguage.CHINESE,
+            chinesePageWithStrayKana,
+        )
+        pageDefault shouldBe TextRecognizerLanguage.CHINESE.code
+
+        // Chinese dialogue with 1 stray katakana OCR confusion stays Chinese
+        ScriptLanguageDetector.resolveForBlock(
+            TextRecognizerLanguage.CHINESE,
+            "每次…被頂到最裡面腦子就一片空白…小腹好熱…ロ酒",
+            pageDefault,
+        ) shouldBe TextRecognizerLanguage.CHINESE.code
+
+        // Isolated pure Japanese katakana SFX block still resolves to Japanese
+        ScriptLanguageDetector.resolveForBlock(
+            TextRecognizerLanguage.CHINESE,
+            "ベトッ",
+            pageDefault,
+        ) shouldBe TextRecognizerLanguage.JAPANESE.code
+    }
+
+    @Test
     fun `overrides to Japanese Korean or Chinese when configured English sees CJK text`() {
         ScriptLanguageDetector.resolveSourceLanguage(
             TextRecognizerLanguage.ENGLISH,

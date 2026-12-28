@@ -15,6 +15,8 @@ class ScanlatorWatermarkFilterTest {
             "TRANSLATED BY TORWYN",
             "https://discord.gg/manga123",
             "Typeset & Cleaned by GroupX",
+            "This one was proofread by: Namanigero X (In Space)",
+            "Repost it, vandalize it, do whatever you want with it.",
             "comicトピア",
             "XX汉化组",
             "嵌字：张三",

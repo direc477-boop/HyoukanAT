@@ -45,11 +45,12 @@ object RenderColorEstimator {
      * behavior change that can alter produced colors. Additive constant only —
      * no estimator behavior depends on it.
      */
-    const val COLOR_ESTIMATOR_VERSION: Int = 1
+    const val COLOR_ESTIMATOR_VERSION: Int = 2
 
     // Rec.601 background-luma threshold (0..255); below it the background is
-    // "dark" → white text when the ink is forced.
-    private const val DARK_BG_LUMA = 85f
+    // "dark" (including saturated dark-blue/red/purple colored bubbles) → white
+    // text for WCAG contrast. Keeps mid-gray (128) snapped to black.
+    private const val DARK_BG_LUMA = 125f
 
     /**
      * Pure, Bitmap-free text-color decision so the policy can be tested

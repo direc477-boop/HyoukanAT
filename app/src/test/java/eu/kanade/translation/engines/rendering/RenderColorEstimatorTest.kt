@@ -99,4 +99,19 @@ class RenderColorEstimatorTest {
         )
         text shouldBe black
     }
+
+    @Test
+    fun `dark saturated colored bubbles snap to white text for WCAG contrast`() {
+        // Saturated dark-blue and dark-rose speech bubbles (e.g. full-color manga)
+        // have Rec.601 luma in 95..120; white text gives much higher contrast than black.
+        RenderColorEstimator.colorPolicy(
+            bgColor = rgb(80, 110, 195), // luma ~110.8
+            fgColor = rgb(40, 40, 40),
+        ) shouldBe white
+
+        RenderColorEstimator.colorPolicy(
+            bgColor = rgb(185, 85, 105), // luma ~117.2
+            fgColor = rgb(30, 30, 30),
+        ) shouldBe white
+    }
 }

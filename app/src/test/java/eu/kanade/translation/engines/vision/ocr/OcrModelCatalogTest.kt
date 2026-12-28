@@ -34,9 +34,16 @@ class OcrModelCatalogTest {
             TextRecognizerLanguage.RUSSIAN,
         ).forEach { language ->
             val expected = when (language) {
-                TextRecognizerLanguage.CHINESE,
-                TextRecognizerLanguage.ENGLISH,
-                -> listOf(OcrModel.MLKIT, OcrModel.OCR_48PX_CTC, OcrModel.PADDLEOCR_V6_SMALL)
+                TextRecognizerLanguage.CHINESE -> listOf(
+                    OcrModel.PADDLEOCR_V6_SMALL,
+                    OcrModel.OCR_48PX_CTC,
+                    OcrModel.MLKIT,
+                )
+                TextRecognizerLanguage.ENGLISH -> listOf(
+                    OcrModel.MLKIT,
+                    OcrModel.OCR_48PX_CTC,
+                    OcrModel.PADDLEOCR_V6_SMALL,
+                )
                 else -> listOf(OcrModel.MLKIT, OcrModel.OCR_48PX_CTC)
             }
             OcrModelCatalog.entriesFor(language).map { it.model } shouldBe expected
@@ -45,7 +52,7 @@ class OcrModelCatalogTest {
 
     @Test
     fun `invalid selections coerce to language defaults`() {
-        OcrModelCatalog.coerce(OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL, TextRecognizerLanguage.CHINESE) shouldBe OcrModel.MLKIT
+        OcrModelCatalog.coerce(OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL, TextRecognizerLanguage.CHINESE) shouldBe OcrModel.PADDLEOCR_V6_SMALL
         OcrModelCatalog.coerce(
             OcrModel.PADDLEOCR_V6_SMALL,
             TextRecognizerLanguage.JAPANESE,
@@ -54,9 +61,9 @@ class OcrModelCatalogTest {
     }
 
     @Test
-    fun `defaultFor picks CharSpot v2 Small for Japanese and ML Kit otherwise`() {
+    fun `defaultFor picks CharSpot v2 Small for Japanese, PaddleOCR v6 for Chinese, and ML Kit otherwise`() {
         OcrModelCatalog.defaultFor(TextRecognizerLanguage.JAPANESE) shouldBe OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL
-        OcrModelCatalog.defaultFor(TextRecognizerLanguage.CHINESE) shouldBe OcrModel.MLKIT
+        OcrModelCatalog.defaultFor(TextRecognizerLanguage.CHINESE) shouldBe OcrModel.PADDLEOCR_V6_SMALL
         OcrModelCatalog.defaultFor(TextRecognizerLanguage.KOREAN) shouldBe OcrModel.MLKIT
         OcrModelCatalog.defaultFor(TextRecognizerLanguage.ENGLISH) shouldBe OcrModel.MLKIT
         // New Latin-script languages default to ML Kit too.

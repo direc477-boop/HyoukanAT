@@ -23,11 +23,11 @@ object ScanlatorWatermarkFilter {
     )
 
     private val SCANLATOR_CREDIT_PREFIX_REGEX = Regex(
-        "(?i)^(?:translated|typeset|cleaned|redrawn|redraw|scanlated|edited|proofread|tl|ts|cl|rd|pr)(?:\\s+(?:by|and)\\b|\\s*&)\\s+\\S.*",
+        "(?i)^(?:(?:this\\s+(?:one|chapter|page)\\s+was\\s+)?(?:translated|typeset|cleaned|redrawn|redraw|scanlated|edited|proofread|tl|ts|cl|rd|pr)(?:\\s+(?:by|and)\\b|\\s*&)\\s*:?\\s*\\S.*)",
     )
 
     private val REDISTRIBUTION_NOTICE_REGEX = Regex(
-        "(?i)\\b(?:distributed\\s+freely|free\\s+to\\s+distribute|do\\s+not\\s+(?:reupload|re-upload|repost)|support\\s+(?:us|me|the\\s+(?:artist|author|creator))\\s+on\\s+(?:patreon|subscribestar|fanbox|ko-fi)|join\\s+our\\s+discord|read\\s+(?:more|latest\\s+chapters)\\s+at)\\b",
+        "(?i)\\b(?:distributed\\s+freely|free\\s+to\\s+(?:distribute|repost)|repost\\s+it\\s*,\\s*vandalize\\s+it|do\\s+not\\s+(?:reupload|re-upload|repost)|support\\s+(?:us|me|the\\s+(?:artist|author|creator))\\s+on\\s+(?:patreon|subscribestar|fanbox|ko-fi)|join\\s+our\\s+discord|read\\s+(?:more|latest\\s+chapters)\\s+at)\\b",
     )
 
     private val CJK_EDITORIAL_CREDIT_REGEX = Regex(

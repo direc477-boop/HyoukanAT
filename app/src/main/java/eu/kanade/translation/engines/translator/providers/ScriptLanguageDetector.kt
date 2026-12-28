@@ -13,6 +13,9 @@ import eu.kanade.translation.model.TextRecognizerLanguage
 internal object ScriptLanguageDetector {
 
     private const val MIN_CJK_OVERRIDE_CHARS = 2
+    private const val MIN_ZH_TO_JA_PAGE_KANA = 6
+    private const val MIN_ZH_TO_JA_PAGE_KANA_RATIO = 0.15f
+    private const val MIN_ZH_TO_JA_BLOCK_KANA_RATIO = 0.20f
     private const val MIN_LATIN_OVERRIDE_CHARS = 4
 
     fun resolveSourceLanguage(
@@ -53,7 +56,7 @@ internal object ScriptLanguageDetector {
             }
             TextRecognizerLanguage.CHINESE -> when {
                 cjkTotal == 0 && latin >= MIN_LATIN_OVERRIDE_CHARS -> TextRecognizerLanguage.ENGLISH.code
-                kana >= MIN_CJK_OVERRIDE_CHARS && (kana + han) > latin * 2 -> TextRecognizerLanguage.JAPANESE.code
+                isPageJapaneseOverChinese(kana, han, latin) -> TextRecognizerLanguage.JAPANESE.code
                 hangul >= MIN_CJK_OVERRIDE_CHARS && hangul > (han + latin) * 2 -> TextRecognizerLanguage.KOREAN.code
                 else -> configured.code
             }
@@ -68,8 +71,40 @@ internal object ScriptLanguageDetector {
         }
     }
 
-    fun resolveForSingle(configured: TextRecognizerLanguage, text: String): String =
-        resolveSourceLanguage(configured, listOf(text))
+    fun resolveForSingle(configured: TextRecognizerLanguage, text: String): String {
+        if (configured == TextRecognizerLanguage.CHINESE) {
+            var kana = 0
+            var hangul = 0
+            var han = 0
+            var latin = 0
+            for (ch in text) {
+                when {
+                    isKana(ch) -> kana++
+                    isHangul(ch) -> hangul++
+                    isHan(ch) -> han++
+                    isLatinLetter(ch) -> latin++
+                }
+            }
+            val cjkTotal = kana + hangul + han
+            return when {
+                cjkTotal == 0 && latin >= MIN_LATIN_OVERRIDE_CHARS -> TextRecognizerLanguage.ENGLISH.code
+                kana >= MIN_CJK_OVERRIDE_CHARS &&
+                    (kana + han) > latin * 2 &&
+                    (han == 0 || kana.toFloat() / (kana + han).toFloat() >= MIN_ZH_TO_JA_BLOCK_KANA_RATIO) ->
+                    TextRecognizerLanguage.JAPANESE.code
+                hangul >= MIN_CJK_OVERRIDE_CHARS && hangul > (han + latin) * 2 -> TextRecognizerLanguage.KOREAN.code
+                else -> configured.code
+            }
+        }
+        return resolveSourceLanguage(configured, listOf(text))
+    }
+
+    private fun isPageJapaneseOverChinese(kana: Int, han: Int, latin: Int): Boolean {
+        if (kana < MIN_ZH_TO_JA_PAGE_KANA) return false
+        val jaChars = kana + han
+        if (jaChars <= latin * 2) return false
+        return kana.toFloat() / jaChars.toFloat() >= MIN_ZH_TO_JA_PAGE_KANA_RATIO
+    }
 
     /**
      * Resolves the source language for an individual block on a potentially

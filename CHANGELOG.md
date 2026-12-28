@@ -14,6 +14,14 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 All notable changes since the fork merge of **[Houri](https://github.com/PineappleTwilight/komikku-pineapple)** (`v1.25.3`) and **[TachiyomiATVibe](https://github.com/KimreneOuk/TachiyomiATVibe)**.
 
+### [2026-12-27] — 30-Page Trilingual Audit Fixes (Chinese OCR Default, Script Detector, Bubble Contrast & Watermarks)
+#### Fixed
+- **Chinese → Japanese script-mismatch false overrides (`ScriptLanguageDetector`)**: page-level override from `CHINESE` to `JAPANESE` now requires at least 6 kana characters and ≥15% kana ratio over total CJK (`kana / (kana + han)`), preventing 2 stray Japanese SFX characters (e.g. `ベトッ`) or OCR confusions from flipping an entire Chinese manga page to `sl=ja`. Isolated pure-kana SFX blocks still resolve to Japanese via block-level detection (≥20% kana ratio).
+- **Dark/saturated colored bubble text contrast (`RenderColorEstimator`)**: raised `DARK_BG_LUMA` threshold from `85f` to `125f` (WCAG equilibrium for saturated blue/red/purple speech bubbles while keeping mid-gray `128` snapped to black) and bumped `COLOR_ESTIMATOR_VERSION` to `2`.
+- **Colloquial scanlator credits & redistribution lines (`ScanlatorWatermarkFilter`)**: expanded credit prefix and redistribution regexes to filter lines like `"This one was proofread by: ..."` and `"Repost it, vandalize it, ..."`.
+#### Changed
+- **Chinese default OCR (`OcrModelCatalog`, `TranslationPreferences`, `HardwareAutoProfiler`)**: set `PaddleOCR v6 small` (`OcrModel.PADDLEOCR_V6_SMALL`) as the default OCR for `CHINESE` (fixing reversed vertical CJK columns from ML Kit) and aligned `HardwareAutoProfiler` Korean preset to `MLKIT` (since `PP-OCRv6_manga` has no Hangul).
+
 ### [2026-12-27] — Remove MangaOCR Mobile & Enforce CharSpot v2 Small as Japanese Default
 #### Removed
 - **MangaOCR Mobile (`ogkalu/manga-ocr-mobile`, ~64.7 MB)**: removed `MangaOcrEngine`, `MangaOcrHallucinationDetector`, `OcrModel.MANGAOCR`, `TranslationTraceModel.MANGA_OCR`, `ocr/{encoder,decoder_init,decoder_step}.onnx` + `ocr/vocab.txt` from `scripts/models.manifest` and bundled assets, and legacy MangaOCR UI/proguard/test entries.

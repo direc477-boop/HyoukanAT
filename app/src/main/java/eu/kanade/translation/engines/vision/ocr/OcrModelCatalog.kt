@@ -68,6 +68,7 @@ object OcrModelCatalog {
     fun defaultFor(language: TextRecognizerLanguage): OcrModel {
         return when (language) {
             TextRecognizerLanguage.JAPANESE -> OcrModel.MANGA_OCR_CHARSPOT_V2_SMALL
+            TextRecognizerLanguage.CHINESE -> OcrModel.PADDLEOCR_V6_SMALL
             else -> OcrModel.MLKIT
         }
     }

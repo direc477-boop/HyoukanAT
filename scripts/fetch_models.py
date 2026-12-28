@@ -93,6 +93,8 @@ def load_manifest(path: Path) -> list[dict[str, Any]]:
             raise FetchError(f"invalid size_bytes for {relative_path}")
         validate_digest(entry.get("sha256"), f"for {relative_path}")
         validate_url(entry.get("source_url"), f"source_url for {relative_path}")
+        if entry.get("release_url") is not None:
+            validate_url(entry.get("release_url"), f"release_url for {relative_path}")
 
         converter = entry.get("convert")
         if converter is not None:
@@ -349,7 +351,7 @@ def parse_arguments() -> argparse.Namespace:
         "--group",
         nargs="+",
         choices=sorted(MODEL_GROUPS),
-        help="provision only selected families: ocr, paddle, aot, lama, fumeto, coloring",
+        help="provision only selected families: aot, coloring, fumeto, lama, ocr, paddle, upscaling",
     )
     parser.add_argument(
         "--exclude-group",
@@ -372,6 +374,11 @@ def parse_arguments() -> argparse.Namespace:
         "--skip-local-only",
         action="store_true",
         help="skip missing local_only model entries instead of failing (useful for clean CI builds)",
+    )
+    parser.add_argument(
+        "--from-upstream",
+        action="store_true",
+        help="rebuild converted models from upstream source_url via scripts/converters instead of release_url",
     )
     return parser.parse_args()
 
@@ -406,7 +413,28 @@ def main() -> int:
                     f"local-only model asset missing or invalid (cannot auto-fetch): {entry['path']}"
                 )
 
+            release_url = entry.get("release_url")
             converter = entry.get("convert")
+            if release_url and not arguments.from_upstream:
+                try:
+                    download_verified(
+                        destination,
+                        release_url,
+                        entry["size_bytes"],
+                        entry["sha256"],
+                        entry["path"],
+                    )
+                    print(f"[fetched] {entry['path']} ({entry['size_bytes']} bytes, sha256 verified)")
+                    continue
+                except FetchError as release_error:
+                    if not converter:
+                        raise
+                    print(
+                        f"WARNING: release_url fetch failed for {entry['path']} ({release_error}); "
+                        "falling back to local upstream conversion",
+                        file=sys.stderr,
+                    )
+
             if converter:
                 run_converter(destination, entry, converter, root)
             else:

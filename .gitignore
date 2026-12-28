@@ -56,3 +56,6 @@ errors.log
 !/app/src/main/assets/models/**/.gitkeep
 /models_local/
 saved_models/
+
+# Local audit run outputs
+audit_outputs/

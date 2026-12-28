@@ -178,19 +178,20 @@ internal fun TranslationColorizationSection(
                     SelectionTile(
                         selected = state.colorizationQualityPreset == ColorizationQualityPreset.FAST,
                         onClick = { onColorizationQualityPresetChange(ColorizationQualityPreset.FAST) },
-                        title = "Rápido (384)",
+                        title = "Rápido",
                         modifier = Modifier.weight(1f),
                     )
                     SelectionTile(
-                        selected = state.colorizationQualityPreset == ColorizationQualityPreset.BALANCED,
-                        onClick = { onColorizationQualityPresetChange(ColorizationQualityPreset.BALANCED) },
-                        title = "Balance (448)",
-                        modifier = Modifier.weight(1f),
-                    )
-                    SelectionTile(
-                        selected = state.colorizationQualityPreset == ColorizationQualityPreset.QUALITY,
+                        selected = state.colorizationQualityPreset == ColorizationQualityPreset.QUALITY ||
+                            state.colorizationQualityPreset == ColorizationQualityPreset.BALANCED,
                         onClick = { onColorizationQualityPresetChange(ColorizationQualityPreset.QUALITY) },
-                        title = "Calidad (512)",
+                        title = "Estándar (512)",
+                        modifier = Modifier.weight(1f),
+                    )
+                    SelectionTile(
+                        selected = state.colorizationQualityPreset == ColorizationQualityPreset.ULTRA,
+                        onClick = { onColorizationQualityPresetChange(ColorizationQualityPreset.ULTRA) },
+                        title = "Ultra HD",
                         modifier = Modifier.weight(1f),
                     )
                 }

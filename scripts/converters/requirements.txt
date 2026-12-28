@@ -2,9 +2,11 @@
 
 numpy==2.2.2
 onnx==1.20.1
+onnxconverter-common==1.14.0
 onnxruntime==1.24.2
 onnxslim==0.1.94
 pillow==11.3.0
+tensorflow-cpu==2.18.0
 torch==2.9.1+cpu
 torchvision==0.24.1+cpu
 ultralytics==8.4.163

@@ -8,6 +8,7 @@ import eu.kanade.translation.engines.runtime.litert.LiteRtVisionRunner
 import logcat.LogPriority
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.translation.ColorizationQualityPreset
 import tachiyomi.domain.translation.TranslationPreferences
 import java.io.File
 
@@ -26,6 +27,7 @@ internal class LiteRtMangaColorizationEngine(
     private val mode: Mode = Mode.CPU_W8_DYNAMIC,
     private val ffdnetEngine: FfdnetDenoiserEngine? = FfdnetDenoiserEngine(context),
     private val enableAutoPaletteHints: Boolean = false,
+    private val qualityPresetOverride: ColorizationQualityPreset? = null,
 ) : PageColorizationEngine {
 
     @Keep
@@ -113,11 +115,17 @@ internal class LiteRtMangaColorizationEngine(
     override fun currentStamp(): String? {
         val base = stamp ?: return null
         val ffdnetActive = isFfdnetPreferred() && ffdnetEngine?.isAvailable() == true
-        return base + if (ffdnetActive) {
+        val smoothSuffix = if (ffdnetActive) {
             MangaColorizationPreprocessor.STAMP_FFDNET_SUFFIX
         } else {
             MangaColorizationPreprocessor.STAMP_SUFFIX
         }
+        val ultraSuffix = if (currentQualityPreset() == ColorizationQualityPreset.ULTRA) {
+            MangaColorizationUltraRefiner.STAMP_ULTRA_SUFFIX
+        } else {
+            ""
+        }
+        return base + smoothSuffix + ultraSuffix
     }
 
     @Synchronized
@@ -140,16 +148,60 @@ internal class LiteRtMangaColorizationEngine(
 
     private fun colorizeSingleFrame(source: Bitmap): Bitmap {
         val activeRunner = checkNotNull(runner) { initError ?: "LiteRtMangaColorization unavailable" }
-
         val startedAt = System.nanoTime()
+        val preset = currentQualityPreset()
+        val useFfdnet = isFfdnetPreferred()
+        val postParams = currentPostParams()
+
+        if (MangaColorizationUltraRefiner.shouldUseUltraRefinement(source.width, source.height, preset)) {
+            val stitchedWork = MangaColorizationUltraRefiner.colorizeStitchedWorkBitmap(
+                source = source,
+                targetWidth = MODEL_WIDTH,
+                targetHeight = MODEL_HEIGHT,
+                useFfdnet = useFfdnet,
+                ffdnetEngine = ffdnetEngine,
+                logPrefix = "[LiteRtColor:${mode.name}]",
+                runModelNhwc = { nhwcInput ->
+                    activeRunner.runWithCpuRetry {
+                        activeRunner.writeInputFloats(0, nhwcInput)
+                        activeRunner.runInference()
+                        activeRunner.readOutputFloats(0)
+                    }
+                },
+            )
+            val afterInfer = System.nanoTime()
+            val colored = try {
+                MangaColorizationImageProcessing.combineColoredWithSource(source, stitchedWork, postParams)
+            } finally {
+                stitchedWork.recycle()
+            }
+            logcat(LogPriority.INFO) {
+                val now = System.nanoTime()
+                val inferTotalMs = (afterInfer - startedAt) / 1_000_000.0
+                val postMs = (now - afterInfer) / 1_000_000.0
+                val totalMs = (now - startedAt) / 1_000_000.0
+                "LiteRtMangaColorization ULTRA page done in ${totalMs}ms " +
+                    "(mode=${mode.name} provider=${activeRunner.executionProviderLabel} " +
+                    "stitched=${stitchedWork.width}x${stitchedWork.height} " +
+                    "inferTotalMs=$inferTotalMs, postprocessMs=$postMs)"
+            }
+            return colored
+        }
+
         val letterbox = MangaColorizationLetterbox.fit(source.width, source.height, MODEL_WIDTH, MODEL_HEIGHT)
+        val ffdnetMaxSide = if (preset == ColorizationQualityPreset.FAST) {
+            MangaColorizationUltraRefiner.FAST_DENOISE_MAX_LONG_SIDE
+        } else {
+            FfdnetDenoiserEngine.MAX_DENOISE_LONG_SIDE
+        }
         val preprocessed = MangaColorizationPreprocessor.preprocessWorkGray(
             source = source,
             workWidth = letterbox.width,
             workHeight = letterbox.height,
-            useFfdnet = isFfdnetPreferred(),
+            useFfdnet = useFfdnet,
             ffdnetEngine = ffdnetEngine,
             logPrefix = "[LiteRtColor:${mode.name}]",
+            ffdnetMaxLongSide = ffdnetMaxSide,
         )
         val hints = if (enableAutoPaletteHints) {
             paletteHints.selectSparseHints(preprocessed.plane, letterbox.width, letterbox.height)
@@ -195,7 +247,6 @@ internal class LiteRtMangaColorizationEngine(
             letterbox.width,
             letterbox.height,
         )
-        val postParams = currentPostParams()
         val colored = try {
             MangaColorizationImageProcessing.combineColoredWithSource(source, coloredWork, postParams)
         } finally {
@@ -238,6 +289,11 @@ internal class LiteRtMangaColorizationEngine(
 
     private fun isFfdnetPreferred(): Boolean =
         ((preferences?.preferFfdnetDenoising() as? Preference<*>)?.get() as? Boolean) ?: true
+
+    private fun currentQualityPreset(): ColorizationQualityPreset =
+        qualityPresetOverride
+            ?: ((preferences?.colorizationQualityPreset() as? Preference<*>)?.get() as? ColorizationQualityPreset)
+            ?: ColorizationQualityPreset.QUALITY
 
     private fun currentPostParams(): ColorizationPostParams {
         val prefs = preferences ?: return ColorizationPostParams()

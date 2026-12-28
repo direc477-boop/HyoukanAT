@@ -17,11 +17,13 @@ enum class ColorizationModel(val prefValue: String) {
     }
 }
 
-/** Resolution preset for CPU/ONNX colorization work dimensions. */
+/** Quality/resolution preset for LiteRT MCV2 colorization (`FAST` single-pass fast denoise,
+ *  `QUALITY` standard `512x768`, `ULTRA` 2-stage hint-guided `2x2` panel-aware HD refinement). */
 enum class ColorizationQualityPreset(val prefValue: String, val shortSidePx: Int) {
     FAST("FAST", 384),
     BALANCED("BALANCED", 448),
     QUALITY("QUALITY", 512),
+    ULTRA("ULTRA", 1024),
     ;
 
     companion object {

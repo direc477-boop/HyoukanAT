@@ -26,6 +26,7 @@ internal object MangaColorizationPreprocessor {
         useFfdnet: Boolean,
         ffdnetEngine: FfdnetDenoiserEngine?,
         logPrefix: String,
+        ffdnetMaxLongSide: Int = FfdnetDenoiserEngine.MAX_DENOISE_LONG_SIDE,
     ): GrayPlane {
         if (useFfdnet) {
             return runCatching {
@@ -35,7 +36,7 @@ internal object MangaColorizationPreprocessor {
                 check(engine.isAvailable()) {
                     "FFDNet denoising unavailable: ${engine.initializationError() ?: "unknown"}"
                 }
-                val res = ffdnetGrayPlane(source, workWidth, workHeight, engine)
+                val res = ffdnetGrayPlane(source, workWidth, workHeight, engine, ffdnetMaxLongSide)
                 logcat(LogPriority.INFO) {
                     "$logPrefix FFDNetSmooth native=${source.width}x${source.height} work=${workWidth}x$workHeight"
                 }
@@ -64,7 +65,7 @@ internal object MangaColorizationPreprocessor {
     }
 
     /**
-     * Upstream-faithful FFDNet denoising (`max(W, H) <= 1200` via `INTER_AREA`) followed by
+     * Upstream-faithful FFDNet denoising (`max(W, H) <= ffdnetMaxLongSide` via `INTER_AREA`) followed by
      * area-resampling directly into MCV2 work dimensions (`100%` denoised plane, zero raw screentone leak).
      */
     fun ffdnetGrayPlane(
@@ -72,9 +73,10 @@ internal object MangaColorizationPreprocessor {
         workWidth: Int,
         workHeight: Int,
         ffdnetEngine: FfdnetDenoiserEngine,
+        ffdnetMaxLongSide: Int = FfdnetDenoiserEngine.MAX_DENOISE_LONG_SIDE,
     ): GrayPlane {
         require(workWidth > 0 && workHeight > 0) { "invalid work dimensions" }
-        val denoised = ffdnetEngine.denoiseToPlane(source)
+        val denoised = ffdnetEngine.denoiseToPlane(source, maxLongSide = ffdnetMaxLongSide)
         val denoisedWork = if (denoised.width == workWidth && denoised.height == workHeight) {
             denoised.gray
         } else {

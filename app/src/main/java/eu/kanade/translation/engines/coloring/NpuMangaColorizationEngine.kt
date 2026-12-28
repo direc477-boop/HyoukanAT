@@ -14,6 +14,7 @@ import eu.kanade.translation.engines.runtime.onnx.DeviceCapability
 import logcat.LogPriority
 import tachiyomi.core.common.preference.Preference
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.domain.translation.ColorizationQualityPreset
 import tachiyomi.domain.translation.TranslationPreferences
 import java.io.File
 import java.io.FileNotFoundException
@@ -28,6 +29,7 @@ internal class NpuMangaColorizationEngine(
     private val preferFfdnetDenoising: () -> Boolean = { false },
     private val postParamsProvider: () -> ColorizationPostParams = { ColorizationPostParams() },
     private val enableAutoPaletteHints: Boolean = false,
+    private val qualityPresetProvider: () -> ColorizationQualityPreset = { ColorizationQualityPreset.QUALITY },
 ) : PageColorizationEngine {
 
     /** Production wiring: the Android context drives artifact, pre-check, and LiteRT. */
@@ -54,6 +56,10 @@ internal class NpuMangaColorizationEngine(
                     protectPaperMargins = protect,
                 )
             }
+        },
+        qualityPresetProvider = {
+            ((preferences?.colorizationQualityPreset() as? Preference<*>)?.get() as? ColorizationQualityPreset)
+                ?: ColorizationQualityPreset.QUALITY
         },
     )
 
@@ -107,11 +113,17 @@ internal class NpuMangaColorizationEngine(
     override fun currentStamp(): String? {
         val base = stamp ?: return null
         val ffdnetActive = preferFfdnetDenoising() && (ffdnetEngine == null || ffdnetEngine.isAvailable())
-        return base + if (ffdnetActive) {
+        val smoothSuffix = if (ffdnetActive) {
             MangaColorizationPreprocessor.STAMP_FFDNET_SUFFIX
         } else {
             MangaColorizationPreprocessor.STAMP_SUFFIX
         }
+        val ultraSuffix = if (qualityPresetProvider() == ColorizationQualityPreset.ULTRA) {
+            MangaColorizationUltraRefiner.STAMP_ULTRA_SUFFIX
+        } else {
+            ""
+        }
+        return base + smoothSuffix + ultraSuffix
     }
 
     @Synchronized
@@ -163,11 +175,42 @@ internal class NpuMangaColorizationEngine(
     }
 
     private fun colorizeSingleFrameInternal(active: Session, source: Bitmap): Bitmap {
+        val preset = qualityPresetProvider()
+        if (MangaColorizationUltraRefiner.shouldUseUltraRefinement(source.width, source.height, preset)) {
+            val stitchedWork = MangaColorizationUltraRefiner.colorizeStitchedWorkBitmap(
+                source = source,
+                targetWidth = INPUT_WIDTH,
+                targetHeight = INPUT_HEIGHT,
+                useFfdnet = preferFfdnetDenoising(),
+                ffdnetEngine = ffdnetEngine,
+                logPrefix = "[Mcv2NpuColor]",
+                runModelNhwc = { nhwcInput ->
+                    val out = active.runtime.run(nhwcInput)
+                    check(out.size == OUTPUT_FLOAT_COUNT) {
+                        "MCV2 NPU returned ${out.size} floats; expected $OUTPUT_FLOAT_COUNT"
+                    }
+                    check(out.all { it.isFinite() }) { "MCV2 NPU returned non-finite values" }
+                    check(out.any { it != 0f }) { "MCV2 NPU returned an all-zero image" }
+                    out
+                },
+            )
+            return try {
+                MangaColorizationImageProcessing.combineColoredWithSource(source, stitchedWork, postParamsProvider())
+            } finally {
+                stitchedWork.recycle()
+            }
+        }
+
         val letterbox = MangaColorizationLetterbox.fit(source.width, source.height, INPUT_WIDTH, INPUT_HEIGHT)
         check(!letterbox.requiresCpuFallback) {
             "MCV2 NPU colorization does not support pages below " +
                 "${MINIMUM_CONTENT_DIMENSION}px content (got ${letterbox.width}x${letterbox.height}); " +
                 "this route has no fallback by design"
+        }
+        val ffdnetMaxSide = if (preset == ColorizationQualityPreset.FAST) {
+            MangaColorizationUltraRefiner.FAST_DENOISE_MAX_LONG_SIDE
+        } else {
+            FfdnetDenoiserEngine.MAX_DENOISE_LONG_SIDE
         }
         // Quality-only preprocessing on the aspect-preserved content rect; padding
         // is applied strictly after, and stage failures degrade to the plain downsample.
@@ -178,6 +221,7 @@ internal class NpuMangaColorizationEngine(
             useFfdnet = preferFfdnetDenoising(),
             ffdnetEngine = ffdnetEngine,
             logPrefix = "[Mcv2NpuColor]",
+            ffdnetMaxLongSide = ffdnetMaxSide,
         )
         val hints = if (enableAutoPaletteHints) {
             paletteHints.selectSparseHints(preprocessed.plane, letterbox.width, letterbox.height)

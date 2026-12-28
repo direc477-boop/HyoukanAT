@@ -10,6 +10,7 @@ import eu.kanade.translation.engines.coloring.FfdnetDenoiserEngine
 import eu.kanade.translation.engines.coloring.LiteRtMangaColorizationEngine
 import eu.kanade.translation.engines.coloring.NpuMangaColorizationEngine
 import eu.kanade.translation.engines.coloring.PageColorizationEngine
+import tachiyomi.domain.translation.ColorizationQualityPreset
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -470,6 +471,74 @@ class ExclusiveColorizationAuditTest {
         root.put("totalWallMs", System.currentTimeMillis() - runStart)
         File(outDir, "report.json").writeText(root.toString(2))
         Log.i(TAG, "runPrueba10DownloadsColorizationAndFfdnetAudit completed in ${(System.currentTimeMillis() - runStart) / 1000.0}s")
+    }
+
+    @Test
+    fun runPrueba10InkBarrierAndUltraAudit(): Unit = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val srcDir = File("/sdcard/Download/prueba_10_bw_input")
+        assertTrue("Missing source dir: ${srcDir.absolutePath}", srcDir.isDirectory)
+
+        val outDir = File("/sdcard/Download/prueba_10_ultra_audit").apply {
+            if (exists()) deleteRecursively()
+            assertTrue("Failed to create $absolutePath", mkdirs())
+        }
+
+        val inputFiles = srcDir.listFiles()
+            ?.filter { it.isFile && (it.name.endsWith(".jpg") || it.name.endsWith(".webp") || it.name.endsWith(".png")) }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        assertTrue("Expected 10 B&W pages in ${srcDir.absolutePath}, found ${inputFiles.size}", inputFiles.size == 10)
+
+        val pages = inputFiles.mapIndexed { idx, f ->
+            PageSpec(tag = f.nameWithoutExtension, file = f, seed = (idx + 1).toLong())
+        }
+
+        val runStart = System.currentTimeMillis()
+        val root = JSONObject()
+        root.put("pageCount", pages.size)
+        val backends = JSONObject()
+
+        // 1. Standard 1-pass (512x768) + FFDNet + NEW 8-Ray Geodesic Ink-Barrier AGSL
+        backends.put(
+            "01_gpu_fp16_standard_inkbarrier",
+            runBackend(
+                name = "01_gpu_fp16_standard_inkbarrier",
+                engine = LiteRtMangaColorizationEngine(
+                    context = context,
+                    preferences = buildPrefs(true),
+                    mode = LiteRtMangaColorizationEngine.Mode.GPU_FP16,
+                    qualityPresetOverride = ColorizationQualityPreset.QUALITY,
+                ),
+                pages = pages,
+                outDir = outDir,
+                saveAll = true,
+            ),
+        )
+        releaseBetweenPhases()
+
+        // 2. ULTRA HD 2-Stage (Global + 2x2 Gutter-Snapped Hint-Anchored Sub-Panels) + FFDNet + Ink-Barrier AGSL
+        backends.put(
+            "02_gpu_fp16_ultra_2x2",
+            runBackend(
+                name = "02_gpu_fp16_ultra_2x2",
+                engine = LiteRtMangaColorizationEngine(
+                    context = context,
+                    preferences = buildPrefs(true),
+                    mode = LiteRtMangaColorizationEngine.Mode.GPU_FP16,
+                    qualityPresetOverride = ColorizationQualityPreset.ULTRA,
+                ),
+                pages = pages,
+                outDir = outDir,
+                saveAll = true,
+            ),
+        )
+        releaseBetweenPhases()
+
+        root.put("backends", backends)
+        root.put("totalWallMs", System.currentTimeMillis() - runStart)
+        File(outDir, "report.json").writeText(root.toString(2))
+        Log.i(TAG, "runPrueba10InkBarrierAndUltraAudit completed in ${(System.currentTimeMillis() - runStart) / 1000.0}s")
     }
 
     private fun measureGrayHighFreqEnergy(gray: ByteArray, width: Int, height: Int): Double {

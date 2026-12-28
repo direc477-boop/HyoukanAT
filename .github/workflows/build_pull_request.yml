@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Preview APK
+    name: Build Preview APK (arm64-v8a)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
 
@@ -46,11 +46,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          cache: pip
-          cache-dependency-path: scripts/converters/requirements.txt
-
-      - name: Install model converter dependencies
-        run: python3 -m pip install -r scripts/converters/requirements.txt
 
       - name: Cache provisioned models
         uses: actions/cache@v4
@@ -59,7 +54,7 @@ jobs:
           key: ${{ runner.os }}-models-${{ hashFiles('scripts/models.manifest', 'scripts/fetch_models.py') }}-pr
 
       - name: Provision AI models (fetch_models.py)
-        run: python3 -u scripts/fetch_models.py --exclude-group fumeto --skip-local-only
+        run: python3 -u scripts/fetch_models.py --exclude-group fumeto
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -70,7 +65,7 @@ jobs:
       - name: Assemble Preview APK
         run: |
           chmod +x gradlew
-          ./gradlew :app:assemblePreview -Pmodels.skipLocalOnly=true --build-cache --max-workers=4
+          ./gradlew :app:assemblePreview -Pabi=arm64-v8a --build-cache --max-workers=4
         env:
           JAVA_TOOL_OPTIONS: -Xmx4g
 

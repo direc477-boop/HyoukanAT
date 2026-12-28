@@ -8,11 +8,11 @@ on:
         required: false
         default: false
         type: boolean
-      skip_local_only:
-        description: 'Skip local_only LiteRT models in CI (uses ONNX fallbacks)'
+      abi:
+        description: 'Target ABI filter (e.g. arm64-v8a, or leave empty for all ABIs)'
         required: false
-        default: true
-        type: boolean
+        default: 'arm64-v8a'
+        type: string
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   build-preview:
-    name: Assemble Preview APK (arm64-v8a)
+    name: Assemble Preview APK
     runs-on: ubuntu-24.04
     timeout-minutes: 90
 
@@ -51,11 +51,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          cache: pip
-          cache-dependency-path: scripts/converters/requirements.txt
-
-      - name: Install model converter dependencies
-        run: python3 -m pip install -r scripts/converters/requirements.txt
 
       - name: Cache provisioned models
         uses: actions/cache@v4
@@ -66,9 +61,6 @@ jobs:
       - name: Provision AI models (fetch_models.py)
         run: |
           ARGS=""
-          if [ "${{ inputs.skip_local_only }}" = "true" ]; then
-            ARGS="$ARGS --skip-local-only"
-          fi
           if [ "${{ inputs.include_fumeto }}" != "true" ]; then
             ARGS="$ARGS --exclude-group fumeto"
           fi
@@ -83,8 +75,8 @@ jobs:
       - name: Assemble Preview APK
         run: |
           ARGS=":app:assemblePreview --build-cache --max-workers=4"
-          if [ "${{ inputs.skip_local_only }}" = "true" ]; then
-            ARGS="$ARGS -Pmodels.skipLocalOnly=true"
+          if [ -n "${{ inputs.abi }}" ]; then
+            ARGS="$ARGS -Pabi=${{ inputs.abi }}"
           fi
           if [ "${{ inputs.include_fumeto }}" = "true" ]; then
             ARGS="$ARGS -PincludeFumeto=true"
@@ -118,7 +110,7 @@ jobs:
       - name: Upload Preview APK
         uses: actions/upload-artifact@v4
         with:
-          name: HyoukanAT-arm64-v8a-preview-${{ github.run_number }}
+          name: HyoukanAT-preview-${{ github.run_number }}
           path: app/build/outputs/apk/preview/*.apk
           if-no-files-found: error
 

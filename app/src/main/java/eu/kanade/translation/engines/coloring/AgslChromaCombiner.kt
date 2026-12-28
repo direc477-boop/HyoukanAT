@@ -124,7 +124,11 @@ internal object AgslChromaCombiner {
             float marginPaperMask = borderMask * smoothstep(0.84, 0.94, gray);
             float colChroma = length(colLab.yz);
             float modelResidualWhite = smoothstep(85.0, 89.0, colLab.x) * (1.0 - smoothstep(23.5, 28.0, colChroma));
-            float interiorBubbleMask = smoothstep(0.985, 0.996, gray) * modelResidualWhite;
+            float jpegBubbleResidualWhite = smoothstep(89.5, 92.5, colLab.x) * (1.0 - smoothstep(13.0, 16.5, colChroma));
+            float interiorBubbleMask = max(
+                smoothstep(0.985, 0.996, gray) * modelResidualWhite,
+                smoothstep(0.968, 0.985, gray) * jpegBubbleResidualWhite
+            );
             float paperMask = uProtectPaper * max(marginPaperMask, interiorBubbleMask);
             float chromaKeep = 1.0 - paperMask;
             float finalL = mix(origLab.x, colLab.x, shadingWeight * chromaKeep);
@@ -139,6 +143,63 @@ float origGrayAt(float2 oc) {
     float2 clamped = clamp(oc, float2(0.5), max(uOrigSize - float2(0.5), float2(0.5)));
     return dot(uOrig.eval(clamped).rgb, float3(0.299, 0.587, 0.114));
 }
+float inkClearanceAt(float2 oc, float brightCenter, float2 step1, float2 step2) {
+    float gR1 = origGrayAt(oc + float2(step1.x, 0.0));
+    float gL1 = origGrayAt(oc - float2(step1.x, 0.0));
+    float gD1 = origGrayAt(oc + float2(0.0, step1.y));
+    float gU1 = origGrayAt(oc - float2(0.0, step1.y));
+    float min1 = min(min(gR1, gL1), min(gD1, gU1));
+    float c1 = mix(1.0, smoothstep(0.18, 0.42, min1), brightCenter);
+
+    float gR2 = origGrayAt(oc + float2(step2.x, 0.0));
+    float gL2 = origGrayAt(oc - float2(step2.x, 0.0));
+    float gD2 = origGrayAt(oc + float2(0.0, step2.y));
+    float gU2 = origGrayAt(oc - float2(0.0, step2.y));
+    float min2 = min(min(gR2, gL2), min(gD2, gU2));
+    float c2 = mix(1.0, smoothstep(0.18, 0.42, min2), brightCenter);
+
+    float gx = gR1 - gL1;
+    float gy = gD1 - gU1;
+    float gradFlat = exp(-(gx * gx + gy * gy) * 18.0);
+    return c1 * (0.35 + 0.65 * c2) * gradFlat;
+}
+float4 traceGeodesicRay(
+    float2 dirNorm,
+    float2 coord,
+    float centerGray,
+    float brightCenter,
+    float2 workCoord,
+    float2 workToOrig,
+    float2 step1,
+    float2 step2,
+    float2 minWork,
+    float2 maxWork
+) {
+    float3 sumCol = float3(0.0);
+    float sumW = 0.0;
+    float rayAlive = 1.0;
+    float2 prevOrig = coord;
+    for (int s = 1; s <= 3; s++) {
+        float distWork = float(s) * 0.95;
+        float2 wc = clamp(workCoord + dirNorm * distWork, minWork, maxWork);
+        float2 curOrig = wc * workToOrig;
+        float midGray = origGrayAt(0.5 * (prevOrig + curOrig));
+        float tapGray = origGrayAt(curOrig);
+        float segMinGray = min(midGray, tapGray);
+        float inkPass = mix(1.0, smoothstep(0.18, 0.42, segMinGray), brightCenter);
+        float maxStepDiff = max(abs(midGray - centerGray), abs(tapGray - centerGray));
+        float stepRange = exp(-maxStepDiff * maxStepDiff * 34.0);
+        rayAlive *= inkPass * stepRange;
+
+        float tapClear = inkClearanceAt(curOrig, brightCenter, step1, step2);
+        float wSpatial = (s == 1) ? 0.72 : ((s == 2) ? 0.56 : 0.40);
+        float w = rayAlive * (0.04 + 0.96 * tapClear) * wSpatial;
+        sumCol += uColor.eval(wc).rgb * w;
+        sumW += w;
+        prevOrig = curOrig;
+    }
+    return float4(sumCol, sumW);
+}
 float3 guidedSampleColor(float2 coord, float centerGray) {
     float2 workToOrig = uOrigSize / max(uWorkSize, float2(1.0));
     float2 workCoord = coord * (uWorkSize / max(uOrigSize, float2(1.0)));
@@ -147,40 +208,25 @@ float3 guidedSampleColor(float2 coord, float centerGray) {
     float2 wc0 = clamp(workCoord, minWork, maxWork);
     float3 centerCol = uColor.eval(wc0).rgb;
 
-    // Downweight edge-straddling work texels so pixels 1-3 px from an ink stroke
-    // pull clean uncontaminated chroma from flat interior neighbors.
-    float stepOrigX = max(workToOrig.x * 0.5, 1.0);
-    float stepOrigY = max(workToOrig.y * 0.5, 1.0);
-    float gx0 = origGrayAt(coord + float2(stepOrigX, 0.0)) - origGrayAt(coord - float2(stepOrigX, 0.0));
-    float gy0 = origGrayAt(coord + float2(0.0, stepOrigY)) - origGrayAt(coord - float2(0.0, stepOrigY));
-    float centerGradSq = gx0 * gx0 + gy0 * gy0;
-    float centerW = 0.12 + 0.88 * exp(-centerGradSq * 18.0);
+    // 2D omnidirectional ink-wall clearance suppresses contaminated CNN halo strips running
+    // parallel to black outlines so open-side interior samples dominate right up to 1 px of ink.
+    float brightCenter = smoothstep(0.26, 0.46, centerGray);
+    float2 step1 = max(workToOrig * 0.75, float2(1.0));
+    float2 step2 = max(workToOrig * 1.45, float2(2.0));
+    float centerClear = inkClearanceAt(coord, brightCenter, step1, step2);
+    float centerW = 0.04 + 0.96 * centerClear;
 
-    const float invTwoSigmaSq = 38.0;
-    const float stepWork = 0.95;
-
-    float3 sumCol = centerCol * centerW;
-    float sumW = centerW;
-
-    for (int dy = -1; dy <= 1; dy++) {
-        for (int dx = -1; dx <= 1; dx++) {
-            if (dx == 0 && dy == 0) continue;
-            float2 offset = float2(float(dx), float(dy)) * stepWork;
-            float2 wc = clamp(workCoord + offset, minWork, maxWork);
-            float2 oc = wc * workToOrig;
-            float tapGray = origGrayAt(oc);
-            float diff = tapGray - centerGray;
-            float wRange = exp(-diff * diff * invTwoSigmaSq);
-            float tgx = origGrayAt(oc + float2(stepOrigX, 0.0)) - origGrayAt(oc - float2(stepOrigX, 0.0));
-            float tgy = origGrayAt(oc + float2(0.0, stepOrigY)) - origGrayAt(oc - float2(0.0, stepOrigY));
-            float wFlat = 0.15 + 0.85 * exp(-(tgx * tgx + tgy * tgy) * 18.0);
-            float wSpatial = (dx == 0 || dy == 0) ? 0.68 : 0.46;
-            float w = wSpatial * wRange * wFlat;
-            sumCol += uColor.eval(wc).rgb * w;
-            sumW += w;
-        }
-    }
-    return sumCol / max(sumW, 1e-4);
+    float4 acc = float4(centerCol * centerW, centerW);
+    const float DIAG = 0.70710678;
+    acc += traceGeodesicRay(float2( 1.0,  0.0), coord, centerGray, brightCenter, workCoord, workToOrig, step1, step2, minWork, maxWork);
+    acc += traceGeodesicRay(float2(-1.0,  0.0), coord, centerGray, brightCenter, workCoord, workToOrig, step1, step2, minWork, maxWork);
+    acc += traceGeodesicRay(float2( 0.0,  1.0), coord, centerGray, brightCenter, workCoord, workToOrig, step1, step2, minWork, maxWork);
+    acc += traceGeodesicRay(float2( 0.0, -1.0), coord, centerGray, brightCenter, workCoord, workToOrig, step1, step2, minWork, maxWork);
+    acc += traceGeodesicRay(float2( DIAG,  DIAG), coord, centerGray, brightCenter, workCoord, workToOrig, step1, step2, minWork, maxWork);
+    acc += traceGeodesicRay(float2(-DIAG,  DIAG), coord, centerGray, brightCenter, workCoord, workToOrig, step1, step2, minWork, maxWork);
+    acc += traceGeodesicRay(float2( DIAG, -DIAG), coord, centerGray, brightCenter, workCoord, workToOrig, step1, step2, minWork, maxWork);
+    acc += traceGeodesicRay(float2(-DIAG, -DIAG), coord, centerGray, brightCenter, workCoord, workToOrig, step1, step2, minWork, maxWork);
+    return acc.rgb / max(acc.a, 1e-4);
 }
 float3x3 srgbToXyz() {
     return float3x3(0.412453, 0.357580, 0.180423,

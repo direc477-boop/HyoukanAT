@@ -17,6 +17,7 @@ class ScanlatorWatermarkFilterTest {
             "Typeset & Cleaned by GroupX",
             "This one was proofread by: Namanigero X (In Space)",
             "Repost it, vandalize it, do whatever you want with it.",
+            "Repost it, vandalize it, do whatever you want with it.\nYe Olde Cofeve Man\nJun Bug\nWORD OF DOG\nThis one was proofread by: Namanigero X (In Space)",
             "comicトピア",
             "XX汉化组",
             "嵌字：张三",

@@ -15,7 +15,6 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.ui.reader.viewer.TranslationOverlayView
 import eu.kanade.translation.engines.coloring.LiteRtMangaColorizationEngine
 import eu.kanade.translation.engines.coloring.NpuMangaColorizationEngine
-import eu.kanade.translation.engines.coloring.OnnxMangaColorizationEngine
 import eu.kanade.translation.engines.coloring.PageColorDetector
 import eu.kanade.translation.engines.inpainting.InpaintingMode
 import eu.kanade.translation.engines.rendering.ProductionTextMeasurer
@@ -692,7 +691,7 @@ class Full40PageAllModelsAuditTest {
         // 5A: PageColorDetector + ONNX INT8 (save lossless PNGs for 8 sample pages as PSNR ref)
         val tmpRefDir = File(outDir, "tmp_onnx_ref").apply { mkdirs() }
         run {
-            val onnxColor = OnnxMangaColorizationEngine(context)
+            val onnxColor = LiteRtMangaColorizationEngine(context, mode = LiteRtMangaColorizationEngine.Mode.GPU_FP16)
             val tInit = System.nanoTime()
             val avail = onnxColor.isAvailable()
             val initMs = (System.nanoTime() - tInit) / 1_000_000.0

@@ -12,7 +12,7 @@ package eu.kanade.translation.engines.vision.ocr
 object ScanlatorWatermarkFilter {
 
     private const val FREE_TEXT_LABEL = 2
-    private const val MAX_WATERMARK_LENGTH = 140
+    private const val MAX_WATERMARK_LENGTH = 260
 
     private val EXPLICIT_URL_SCHEME_REGEX = Regex(
         "(?i)\\b(?:https?://|www\\.)\\S+",
@@ -23,7 +23,7 @@ object ScanlatorWatermarkFilter {
     )
 
     private val SCANLATOR_CREDIT_PREFIX_REGEX = Regex(
-        "(?i)^(?:(?:this\\s+(?:one|chapter|page)\\s+was\\s+)?(?:translated|typeset|cleaned|redrawn|redraw|scanlated|edited|proofread|tl|ts|cl|rd|pr)(?:\\s+(?:by|and)\\b|\\s*&)\\s*:?\\s*\\S.*)",
+        "(?im)^(?:(?:this\\s+(?:one|chapter|page)\\s+was\\s+)?(?:translated|typeset|cleaned|redrawn|redraw|scanlated|edited|proofread|tl|ts|cl|rd|pr)(?:\\s+(?:by|and)\\b|\\s*&)\\s*:?\\s*\\S.*)",
     )
 
     private val REDISTRIBUTION_NOTICE_REGEX = Regex(
@@ -47,7 +47,7 @@ object ScanlatorWatermarkFilter {
         if (trimmed.isEmpty() || trimmed.length > MAX_WATERMARK_LENGTH) return false
 
         if (EXPLICIT_URL_SCHEME_REGEX.containsMatchIn(trimmed)) return true
-        if (SCANLATOR_CREDIT_PREFIX_REGEX.matches(trimmed) && !DIALOGUE_SENTENCE_PUNCTUATION_REGEX.containsMatchIn(trimmed)) {
+        if (SCANLATOR_CREDIT_PREFIX_REGEX.containsMatchIn(trimmed) && !DIALOGUE_SENTENCE_PUNCTUATION_REGEX.containsMatchIn(trimmed)) {
             return true
         }
         if (REDISTRIBUTION_NOTICE_REGEX.containsMatchIn(trimmed) && !DIALOGUE_SENTENCE_PUNCTUATION_REGEX.containsMatchIn(trimmed)) {

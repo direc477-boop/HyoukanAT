@@ -16,7 +16,6 @@ import eu.kanade.translation.engines.coloring.MangaColorizationImageProcessing
 import eu.kanade.translation.engines.coloring.MangaColorizationLetterbox
 import eu.kanade.translation.engines.coloring.MangaColorizationPreprocessor
 import eu.kanade.translation.engines.coloring.NpuMangaColorizationEngine
-import eu.kanade.translation.engines.coloring.OnnxMangaColorizationEngine
 import eu.kanade.translation.engines.coloring.PageColorDetector
 import eu.kanade.translation.engines.runtime.onnx.DeviceCapability
 import eu.kanade.translation.engines.runtime.onnx.OnnxModelStore
@@ -72,8 +71,8 @@ class ColorizationAuditTest {
             runCatching { npuEngine.close() }
         }
 
-        // 2. Initialize primary ONNX CPU INT8 engine
-        val onnxEngine = OnnxMangaColorizationEngine(context)
+        // 2. Initialize LiteRT GPU FP16 engine (replaces removed ONNX CPU INT8)
+        val onnxEngine = LiteRtMangaColorizationEngine(context, mode = LiteRtMangaColorizationEngine.Mode.GPU_FP16)
         val initStarted = System.nanoTime()
         val onnxAvailable = onnxEngine.isAvailable()
         val initMs = (System.nanoTime() - initStarted) / 1_000_000.0
@@ -274,7 +273,7 @@ class ColorizationAuditTest {
             val cpuPages = JSONArray()
             val cpuTimes = mutableListOf<Double>()
             var cpuPeakPss = 0.0
-            val onnxEngine = OnnxMangaColorizationEngine(context)
+            val onnxEngine = LiteRtMangaColorizationEngine(context, mode = LiteRtMangaColorizationEngine.Mode.CPU_W8_DYNAMIC)
             try {
                 val tInit0 = System.nanoTime()
                 val avail = onnxEngine.isAvailable()
@@ -1069,8 +1068,8 @@ class ColorizationAuditTest {
         }
         System.gc()
 
-        // Pass 2: ONNX INT8 Original (dynamic resolution)
-        val onnxEngine = OnnxMangaColorizationEngine(context)
+        // Pass 2: LiteRT CPU W8 (replaces removed ONNX INT8)
+        val onnxEngine = LiteRtMangaColorizationEngine(context, mode = LiteRtMangaColorizationEngine.Mode.CPU_W8_DYNAMIC)
         try {
             val tInit = System.nanoTime()
             val avail = onnxEngine.isAvailable()
@@ -1287,7 +1286,7 @@ class ColorizationAuditTest {
 
         // 4. ONNX Runtime CPU sanity check with qnn-runtime 2.52.0 in APK
         val onnxSanity = JSONObject()
-        val onnxEngine = OnnxMangaColorizationEngine(context)
+        val onnxEngine = LiteRtMangaColorizationEngine(context, mode = LiteRtMangaColorizationEngine.Mode.CPU_W8_DYNAMIC)
         try {
             val t0 = System.nanoTime()
             val ok = onnxEngine.isAvailable()
@@ -1509,7 +1508,7 @@ class ColorizationAuditTest {
 
         val npuEngine = NpuMangaColorizationEngine(context)
         val hqEngine = LiteRtMangaColorizationEngine(context)
-        val onnxEngine = OnnxMangaColorizationEngine(context)
+        val onnxEngine = LiteRtMangaColorizationEngine(context, mode = LiteRtMangaColorizationEngine.Mode.CPU_W8_DYNAMIC)
         assertTrue("NpuMangaColorizationEngine failed: ${npuEngine.initializationError()}", npuEngine.isAvailable())
         assertTrue("LiteRtMangaColorizationEngine failed: ${hqEngine.initializationError()}", hqEngine.isAvailable())
         assertTrue("OnnxMangaColorizationEngine failed: ${onnxEngine.initializationError()}", onnxEngine.isAvailable())

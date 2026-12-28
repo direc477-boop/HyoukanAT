@@ -6,7 +6,7 @@ import tachiyomi.core.common.util.system.logcat
 
 /**
  * Wraps a hardware-specific primary colorizer (e.g. SM8650 NPU) with a universal
- * fallback (e.g. [OnnxMangaColorizationEngine]). When the primary cannot initialize
+ * fallback (e.g. [LiteRtMangaColorizationEngine]). When the primary cannot initialize
  * on the current device or fails a non-fatal inference call, this engine transparently
  * routes to [fallback] instead of failing the chapter.
  */

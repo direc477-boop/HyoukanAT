@@ -1,0 +1,165 @@
+name: Build & Mirror AI Models
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'mirror = upload all 45 verified models to Release; rebuild = recompile converted models from upstream'
+        required: true
+        default: 'mirror'
+        type: choice
+        options:
+          - mirror
+          - rebuild
+      group:
+        description: 'Model group to process (all = every group in models.manifest)'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - coloring
+          - ocr
+          - paddle
+          - upscaling
+          - fumeto
+          - aot
+          - lama
+      release_tag:
+        description: 'Target GitHub Release tag where model assets will be uploaded'
+        required: true
+        default: 'litert-npu-models-v2'
+        type: string
+      overwrite_assets:
+        description: 'Overwrite existing assets in the GitHub Release (--clobber)'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  models:
+    name: ${{ inputs.mode == 'rebuild' && 'Rebuild Models from Upstream' || 'Mirror Verified Models' }} (${{ inputs.group }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: scripts/converters/requirements.txt
+
+      - name: Install converter dependencies (rebuild mode)
+        if: ${{ inputs.mode == 'rebuild' }}
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r scripts/converters/requirements.txt
+
+      - name: Provision or rebuild models
+        run: |
+          ARGS=""
+          if [ "${{ inputs.group }}" != "all" ]; then
+            ARGS="$ARGS --group ${{ inputs.group }}"
+          fi
+          if [ "${{ inputs.mode }}" = "rebuild" ]; then
+            ARGS="$ARGS --from-upstream --update-manifest"
+          fi
+          python3 -u scripts/fetch_models.py $ARGS
+
+      - name: Stage unique release assets and update mirror manifest
+        env:
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.release_tag }}
+          GROUP: ${{ inputs.group }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, shutil
+          from urllib.parse import urlparse
+
+          repo = os.environ["REPO"]
+          tag = os.environ["TAG"]
+          group = os.environ["GROUP"]
+
+          manifest_path = pathlib.Path("scripts/models.manifest")
+          raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+          models_root = pathlib.Path("app/src/main/assets/models")
+          stage_dir = pathlib.Path("release-models")
+          stage_dir.mkdir(exist_ok=True)
+
+          # Map each model to a collision-free release asset filename
+          used_names: dict[str, str] = {}
+          for entry in raw["files"]:
+              rel = entry["path"]
+              local_file = models_root / rel
+              if not local_file.is_file():
+                  continue
+              if entry.get("release_url"):
+                  asset_name = pathlib.PurePosixPath(urlparse(entry["release_url"]).path).name
+              else:
+                  base = pathlib.PurePosixPath(rel).name
+                  if base in used_names and used_names[base] != entry["sha256"]:
+                      asset_name = rel.replace("/", "_")
+                  else:
+                      asset_name = base
+              used_names[asset_name] = entry["sha256"]
+              dest = stage_dir / asset_name
+              if not dest.exists():
+                  shutil.copy2(local_file, dest)
+              entry["release_url"] = f"https://github.com/{repo}/releases/download/{tag}/{asset_name}"
+
+          out_manifest = pathlib.Path("release-manifest")
+          out_manifest.mkdir(exist_ok=True)
+          (out_manifest / "models.manifest").write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
+          print(f"Staged {len(list(stage_dir.iterdir()))} unique model assets for release {tag}")
+          PY
+          ls -lh release-models/
+
+      - name: Ensure GitHub Release exists and upload missing/updated assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          OVERWRITE: ${{ inputs.overwrite_assets }}
+        run: |
+          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --repo "${{ github.repository }}" \
+              --title "HyoukanAT AI Models ($TAG)" \
+              --notes "Verified AI model assets provisioned by build_models.yml (mode=${{ inputs.mode }}, group=${{ inputs.group }}, commit=${{ github.sha }})."
+          fi
+
+          EXISTING="$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets --jq '.assets[].name' || true)"
+          UPLOAD_COUNT=0
+          for file in release-models/*; do
+            name="$(basename "$file")"
+            if [ "$OVERWRITE" != "true" ] && echo "$EXISTING" | grep -Fxq "$name"; then
+              echo "[release-skip] $name (already uploaded)"
+              continue
+            fi
+            echo "[release-upload] $name"
+            gh release upload "$TAG" "$file" --repo "${{ github.repository }}" --clobber
+            UPLOAD_COUNT=$((UPLOAD_COUNT + 1))
+          done
+          echo "Uploaded $UPLOAD_COUNT asset(s) to release $TAG."
+
+      - name: Upload updated models.manifest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: models-manifest-${{ inputs.release_tag }}-${{ github.run_number }}
+          path: release-manifest/models.manifest
+          if-no-files-found: error

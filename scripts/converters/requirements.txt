@@ -1,12 +1,17 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
 
+ai-edge-litert==1.2.0
 numpy==2.2.2
 onnx==1.20.1
+onnx-graphsurgeon==0.5.8
+onnx2tf==1.27.2
 onnxconverter-common==1.14.0
 onnxruntime==1.24.2
 onnxslim==0.1.94
 pillow==11.3.0
+sng4onnx==1.0.4
 tensorflow-cpu==2.18.0
+tf-keras==2.18.0
 torch==2.9.1+cpu
 torchvision==0.24.1+cpu
 ultralytics==8.4.163

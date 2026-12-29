@@ -3,15 +3,29 @@ name: Build Preview APK
 on:
   workflow_dispatch:
     inputs:
-      include_fumeto:
-        description: 'Bundle optional Fumeto JA->EN offline translation models (+452 MB)'
-        required: false
-        default: false
-        type: boolean
+      fumeto_variant:
+        description: 'APK variants to build (both = standard + Fumeto in parallel)'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - without
+          - with
       abi:
         description: 'Target ABI filter (e.g. arm64-v8a, or leave empty for all ABIs)'
         required: false
         default: 'arm64-v8a'
+        type: string
+      publish_release:
+        description: 'Also upload built APK(s) to a GitHub pre-release'
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: 'GitHub Release tag (used only when publish_release=true)'
+        required: false
+        default: 'preview-latest'
         type: string
 
 concurrency:
@@ -19,30 +33,57 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
+  plan:
+    name: Select APK variants
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - name: Compute build matrix
+        id: set-matrix
+        run: |
+          case "${{ inputs.fumeto_variant }}" in
+            both)
+              echo 'matrix={"include":[{"variant":"standard","include_fumeto":"false"},{"variant":"fumeto","include_fumeto":"true"}]}' >> "$GITHUB_OUTPUT"
+              ;;
+            without)
+              echo 'matrix={"include":[{"variant":"standard","include_fumeto":"false"}]}' >> "$GITHUB_OUTPUT"
+              ;;
+            with)
+              echo 'matrix={"include":[{"variant":"fumeto","include_fumeto":"true"}]}' >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
   build-preview:
-    name: Assemble Preview APK
+    name: Assemble Preview APK (${{ matrix.variant }})
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Add swap space (8GB for R8)
+      - name: Free disk space and add swap (8GB for R8)
         run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
           if ! swapon --show | grep -q /swapfile; then
             sudo fallocate -l 8G /swapfile
             sudo chmod 600 /swapfile
             sudo mkswap /swapfile
             sudo swapon /swapfile
           fi
+          df -h /
           free -h
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version-file: .github/.java-version
           distribution: temurin
@@ -52,16 +93,16 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Cache provisioned models
+      - name: Cache provisioned models (${{ matrix.variant }})
         uses: actions/cache@v4
         with:
           path: app/src/main/assets/models
-          key: ${{ runner.os }}-models-${{ hashFiles('scripts/models.manifest', 'scripts/fetch_models.py') }}-fumeto-${{ inputs.include_fumeto }}
+          key: ${{ runner.os }}-models-${{ hashFiles('scripts/models.manifest', 'scripts/fetch_models.py') }}-fumeto-${{ matrix.include_fumeto }}
 
       - name: Provision AI models (fetch_models.py)
         run: |
           ARGS=""
-          if [ "${{ inputs.include_fumeto }}" != "true" ]; then
+          if [ "${{ matrix.include_fumeto }}" != "true" ]; then
             ARGS="$ARGS --exclude-group fumeto"
           fi
           python3 -u scripts/fetch_models.py $ARGS
@@ -72,13 +113,13 @@ jobs:
           cache-cleanup: on-success
           add-job-summary: on-failure
 
-      - name: Assemble Preview APK
+      - name: Assemble Preview APK (${{ matrix.variant }})
         run: |
           ARGS=":app:assemblePreview --build-cache --max-workers=4"
           if [ -n "${{ inputs.abi }}" ]; then
             ARGS="$ARGS -Pabi=${{ inputs.abi }}"
           fi
-          if [ "${{ inputs.include_fumeto }}" = "true" ]; then
+          if [ "${{ matrix.include_fumeto }}" = "true" ]; then
             ARGS="$ARGS -PincludeFumeto=true"
           fi
           chmod +x gradlew
@@ -107,16 +148,54 @@ jobs:
           keyStorePassword: ${{ secrets.KEY_STORE_PASSWORD }}
           keyPassword: ${{ secrets.KEY_PASSWORD }}
 
-      - name: Upload Preview APK
+      - name: Stage named APK(s)
+        run: |
+          mkdir -p staged-apks
+          SUFFIX="${{ matrix.variant }}"
+          for apk in app/build/outputs/apk/preview/*.apk; do
+            base="$(basename "$apk" .apk)"
+            cp "$apk" "staged-apks/${base}-${SUFFIX}.apk"
+          done
+          ls -lh staged-apks/
+
+      - name: Upload Preview APK (${{ matrix.variant }})
         uses: actions/upload-artifact@v4
         with:
-          name: HyoukanAT-preview-${{ github.run_number }}
-          path: app/build/outputs/apk/preview/*.apk
+          name: HyoukanAT-preview-${{ github.run_number }}-${{ matrix.variant }}
+          path: staged-apks/*.apk
           if-no-files-found: error
 
-      - name: Upload R8 Mapping
+      - name: Upload R8 Mapping (${{ matrix.variant }})
         uses: actions/upload-artifact@v4
         with:
-          name: HyoukanAT-mapping-${{ github.run_number }}
+          name: HyoukanAT-mapping-${{ github.run_number }}-${{ matrix.variant }}
           path: app/build/outputs/mapping/preview/mapping.txt
           if-no-files-found: ignore
+
+  publish-release:
+    name: Publish APK(s) to GitHub Release
+    needs: build-preview
+    if: ${{ inputs.publish_release == true }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download built APKs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: HyoukanAT-preview-${{ github.run_number }}-*
+          path: release-apks
+          merge-multiple: true
+
+      - name: Publish to GitHub Release (${{ inputs.release_tag }})
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ inputs.release_tag }}"
+          ls -lh release-apks/
+          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --repo "${{ github.repository }}" \
+              --prerelease \
+              --title "HyoukanAT Preview ($TAG)" \
+              --notes "Automated preview build from commit ${{ github.sha }} (run #${{ github.run_number }})."
+          fi
+          gh release upload "$TAG" release-apks/*.apk --repo "${{ github.repository }}" --clobber

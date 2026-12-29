@@ -281,7 +281,8 @@ def run_converter(
     entry: dict[str, Any],
     converter: dict[str, Any],
     root: Path,
-) -> None:
+    update_manifest: bool = False,
+) -> bool:
     script = (REPOSITORY_ROOT / Path(*PurePosixPath(converter["script"]).parts)).resolve()
     try:
         script.relative_to(REPOSITORY_ROOT)
@@ -291,6 +292,7 @@ def run_converter(
         raise FetchError(f"converter script not found: {converter['script']}")
 
     destination.parent.mkdir(parents=True, exist_ok=True)
+    manifest_changed = False
     try:
         with tempfile.TemporaryDirectory(prefix="model-convert-", dir=destination.parent) as temporary_dir:
             temporary_root = Path(temporary_dir)
@@ -315,13 +317,24 @@ def run_converter(
             subprocess.run(command, cwd=root, check=True)
             if not is_verified(generated, entry["size_bytes"], entry["sha256"]):
                 actual_size, actual_digest = digest_file(generated)
-                raise FetchError(
-                    f"converted output mismatch for {entry['path']}: expected "
-                    f"{entry['size_bytes']} bytes sha256 {entry['sha256']}, received "
-                    f"{actual_size} bytes sha256 {actual_digest}"
-                )
+                if update_manifest:
+                    print(
+                        f"[manifest-updated] {entry['path']}: "
+                        f"{entry['size_bytes']}->{actual_size} bytes, "
+                        f"sha256 {entry['sha256'][:12]}->{actual_digest[:12]}"
+                    )
+                    entry["size_bytes"] = actual_size
+                    entry["sha256"] = actual_digest
+                    manifest_changed = True
+                else:
+                    raise FetchError(
+                        f"converted output mismatch for {entry['path']}: expected "
+                        f"{entry['size_bytes']} bytes sha256 {entry['sha256']}, received "
+                        f"{actual_size} bytes sha256 {actual_digest}"
+                    )
             os.replace(generated, destination)
             print(f"[fetched] {entry['path']} ({entry['size_bytes']} bytes, sha256 verified)")
+            return manifest_changed
     except subprocess.CalledProcessError as error:
         raise FetchError(
             f"converter failed for {entry['path']} with exit code {error.returncode}; "
@@ -380,6 +393,11 @@ def parse_arguments() -> argparse.Namespace:
         action="store_true",
         help="rebuild converted models from upstream source_url via scripts/converters instead of release_url",
     )
+    parser.add_argument(
+        "--update-manifest",
+        action="store_true",
+        help="when rebuilding with --from-upstream, record new size_bytes/sha256 in the manifest instead of failing on hash drift",
+    )
     return parser.parse_args()
 
 
@@ -397,13 +415,15 @@ def main() -> int:
             verify_existing_models(root, files)
             return 0
 
+        manifest_changed = False
         for entry in files:
             destination = destination_for(root, entry["path"])
             if destination.is_dir():
                 raise FetchError(f"model destination is a directory: {destination}")
-            if is_verified(destination, entry["size_bytes"], entry["sha256"]):
-                print(f"[verified, skipped] {entry['path']}")
-                continue
+            if not (arguments.from_upstream and arguments.update_manifest and entry.get("convert")):
+                if is_verified(destination, entry["size_bytes"], entry["sha256"]):
+                    print(f"[verified, skipped] {entry['path']}")
+                    continue
 
             if entry.get("local_only"):
                 if arguments.skip_local_only:
@@ -436,7 +456,8 @@ def main() -> int:
                     )
 
             if converter:
-                run_converter(destination, entry, converter, root)
+                if run_converter(destination, entry, converter, root, update_manifest=arguments.update_manifest):
+                    manifest_changed = True
             else:
                 download_verified(
                     destination,
@@ -446,6 +467,17 @@ def main() -> int:
                     entry["path"],
                 )
                 print(f"[fetched] {entry['path']} ({entry['size_bytes']} bytes, sha256 verified)")
+
+        if manifest_changed:
+            raw_manifest = json.loads(arguments.manifest.read_text(encoding="utf-8"))
+            by_path = {e["path"]: e for e in files}
+            for item in raw_manifest.get("files", []):
+                updated = by_path.get(item.get("path"))
+                if updated is not None:
+                    item["size_bytes"] = updated["size_bytes"]
+                    item["sha256"] = updated["sha256"]
+            arguments.manifest.write_text(json.dumps(raw_manifest, indent=2) + "\n", encoding="utf-8")
+            print(f"Updated manifest digests in {arguments.manifest}")
 
         print(f"Verified {len(files)} model files.")
         return 0

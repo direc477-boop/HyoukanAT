@@ -82,6 +82,14 @@ class TranslationPreferences(
     fun translationConfirmPretranslate() = preferenceStore.getBoolean("translation_confirm_pretranslate", true)
 
     /**
+     * Staged low-RAM execution for chapter batch translation: runs each stage
+     * (Detector+OCR → Translation → Inpainting → Colorization → Upscaling) across
+     * the whole chapter and releases each model's native sessions before loading
+     * the next stage. Does not affect live per-page reader translation.
+     */
+    fun translationBatchStagedLowRam() = preferenceStore.getBoolean("translation_batch_staged_low_ram", true)
+
+    /**
      * Reader auto-translation: when enabled (and [translationEnabled] is on),
      * the reader proactively translates the current page and pre-processes
      * upcoming pages on each page change. Work is additive (never cancelled

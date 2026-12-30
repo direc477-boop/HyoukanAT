@@ -142,6 +142,8 @@
     <string name="translation_confirm_dont_show">Don\'t show this again</string>
     <string name="pref_confirm_pretranslate">Confirm before batch translation</string>
     <string name="pref_confirm_pretranslate_summary">Show a settings review popup before translating a chapter from the manga screen</string>
+    <string name="pref_batch_staged_low_ram">Staged batch pipeline (Low RAM)</string>
+    <string name="pref_batch_staged_low_ram_summary">Run chapter batch translation in sequential stages (OCR → Translate → Inpaint → Colorize → Upscale) and release each model after its pass to reduce peak memory</string>
 
     <!-- TachiyomiAT: redesigned batch progress sheet (§12 layout) -->
     <!-- TachiyomiAT bug 2 fix: split the old single Render row. Color is

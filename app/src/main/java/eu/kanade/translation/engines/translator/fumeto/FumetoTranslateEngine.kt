@@ -542,6 +542,15 @@ class FumetoTranslateEngine : TextTranslator {
         reusableSelfBuffers.fill(null)
     }
 
+    override fun releaseResources() {
+        synchronized(sessionLock) {
+            if (closed) return
+            if (activeRuns == 0) {
+                closeSessionsLocked()
+            }
+        }
+    }
+
     override fun close() {
         synchronized(sessionLock) {
             if (closed) return

@@ -479,4 +479,208 @@ class BatchPageOperationTest {
         result.isFinished shouldBe true
         result.error shouldBe "Failed to fetch page image for p1.jpg during colorize pass: source offline"
     }
+
+    @Test
+    fun `staged low-RAM batch runs OCR, Translate, Inpaint, Colorize, and Upscale sequentially and releases each model after its pass`() = runTest {
+        val events = mutableListOf<String>()
+        val store: ChapterTranslationStore = mockk(relaxed = true) {
+            every { state } returns MutableStateFlow(emptyMap())
+        }
+        val colorizer: eu.kanade.translation.engines.coloring.PageColorizationEngine = mockk(relaxed = true) {
+            every { close() } answers { events += "release:colorize" }
+        }
+        val upscaler: eu.kanade.translation.engines.upscaling.PageUpscalingEngine = mockk(relaxed = true) {
+            every { close() } answers { events += "release:upscale" }
+        }
+        every { processor.activeColorizationEngine() } returns colorizer
+        every { processor.activeUpscalingEngine() } returns upscaler
+        every { recognitionEngine.releaseDetectionAndOcrSessions() } answers { events += "release:ocr" }
+        every { recognitionEngine.releaseInpaintingSessions() } answers { events += "release:inpaint" }
+        every { translator.releaseResources() } answers { events += "release:translator" }
+
+        val bmp1: Bitmap = mockk(relaxed = true) {
+            every { width } returns 800
+            every { height } returns 1200
+            every { isRecycled } returns false
+        }
+        val bmp2: Bitmap = mockk(relaxed = true) {
+            every { width } returns 800
+            every { height } returns 1200
+            every { isRecycled } returns false
+        }
+        val cleanedBmp: Bitmap = mockk(relaxed = true) {
+            every { isRecycled } returns false
+        }
+        val coloredBmp: Bitmap = mockk(relaxed = true) {
+            every { isRecycled } returns false
+        }
+
+        coEvery { processor.decodeImage("p1.jpg", any(), any()) } returns DecodedPage(
+            bitmap = bmp1,
+            sampleSize = 1,
+            originalWidth = 800,
+            originalHeight = 1200,
+            decodeDecision = mockk(relaxed = true),
+            sourceBytesSize = 1000L,
+            sourceFingerprint = "sha-p1",
+        )
+        coEvery { processor.decodeImage("p2.jpg", any(), any()) } returns DecodedPage(
+            bitmap = bmp2,
+            sampleSize = 1,
+            originalWidth = 800,
+            originalHeight = 1200,
+            decodeDecision = mockk(relaxed = true),
+            sourceBytesSize = 1000L,
+            sourceFingerprint = "sha-p2",
+        )
+
+        coEvery { processor.analyze(any(), any(), any()) } answers {
+            val key = firstArg<String>()
+            events += "ocr:$key"
+            PageTranslation(
+                sourceFileName = key,
+                imgWidth = 800f,
+                imgHeight = 1200f,
+                blocks = mutableListOf(
+                    TranslationBlock(text = "hello $key", width = 100f, height = 40f, x = 10f, y = 10f, symHeight = 20f, symWidth = 20f, angle = 0f),
+                ),
+                ocrStatus = StageStatus.READY,
+            )
+        }
+        coEvery { processor.translateBatch(any(), any()) } answers {
+            val pages = firstArg<MutableMap<String, PageTranslation>>()
+            events += "translate:${pages.keys.joinToString("+")}"
+            pages.values.forEach { page ->
+                page.blocks.forEach { it.translation = "hola ${page.sourceFileName}" }
+                page.translationStatus = StageStatus.READY
+            }
+        }
+        coEvery { processor.inpaint(any(), any(), any(), any(), any()) } answers {
+            val key = firstArg<String>()
+            val page = thirdArg<PageTranslation>()
+            events += "inpaint:$key"
+            page.cleanedBitmap = cleanedBmp
+            page.inpaintStatus = StageStatus.READY
+            cleanedBmp
+        }
+        coEvery { processor.colorize(any(), any(), any(), any(), any(), any()) } answers {
+            val key = firstArg<String>()
+            val page = secondArg<PageTranslation>()
+            events += "colorize:$key"
+            page.coloredBitmap = coloredBmp
+            page.coloringStatus = StageStatus.READY
+            coloredBmp
+        }
+        coEvery { processor.upscale(any(), any(), any(), any(), any()) } answers {
+            val key = firstArg<String>()
+            val page = secondArg<PageTranslation>()
+            events += "upscale:$key"
+            page.upscalingStatus = StageStatus.READY
+            coloredBmp
+        }
+
+        val result = coordinator.execute(
+            chapterKey = "ch-staged",
+            orderedPageKeys = listOf("p1.jpg", "p2.jpg"),
+            streamProvider = { ByteArrayInputStream(ByteArray(0)) },
+            store = store,
+            progress = MutableStateFlow(BatchPageOperation.Progress("ch-staged", 0, 2, "INITIALIZING")),
+            stagedLowRam = true,
+        )
+
+        result.isFinished shouldBe true
+        result.currentStage shouldBe "COMPLETED"
+        result.completedPages shouldBe 2
+        events shouldBe listOf(
+            "ocr:p1.jpg",
+            "ocr:p2.jpg",
+            "release:ocr",
+            "translate:p1.jpg+p2.jpg",
+            "release:translator",
+            "inpaint:p1.jpg",
+            "inpaint:p2.jpg",
+            "release:inpaint",
+            "colorize:p1.jpg",
+            "colorize:p2.jpg",
+            "release:colorize",
+            "upscale:p1.jpg",
+            "upscale:p2.jpg",
+            "release:upscale",
+        )
+    }
+
+    @Test
+    fun `staged low-RAM batch without colorizer or upscaler finishes after inpaint and releases stages`() = runTest {
+        val events = mutableListOf<String>()
+        val store: ChapterTranslationStore = mockk(relaxed = true) {
+            every { state } returns MutableStateFlow(emptyMap())
+        }
+        every { processor.activeColorizationEngine() } returns null
+        every { processor.activeUpscalingEngine() } returns null
+        every { recognitionEngine.releaseDetectionAndOcrSessions() } answers { events += "release:ocr" }
+        every { recognitionEngine.releaseInpaintingSessions() } answers { events += "release:inpaint" }
+        every { translator.releaseResources() } answers { events += "release:translator" }
+
+        val bmp: Bitmap = mockk(relaxed = true) {
+            every { width } returns 800
+            every { height } returns 1200
+            every { isRecycled } returns false
+        }
+        coEvery { processor.decodeImage(any(), any(), any()) } returns DecodedPage(
+            bitmap = bmp,
+            sampleSize = 1,
+            originalWidth = 800,
+            originalHeight = 1200,
+            decodeDecision = mockk(relaxed = true),
+            sourceBytesSize = 1000L,
+            sourceFingerprint = "sha-p1",
+        )
+        coEvery { processor.analyze(any(), any(), any()) } answers {
+            val key = firstArg<String>()
+            events += "ocr:$key"
+            PageTranslation(
+                sourceFileName = key,
+                imgWidth = 800f,
+                imgHeight = 1200f,
+                blocks = mutableListOf(
+                    TranslationBlock(text = "hi", width = 50f, height = 30f, x = 5f, y = 5f, symHeight = 15f, symWidth = 15f, angle = 0f),
+                ),
+                ocrStatus = StageStatus.READY,
+            )
+        }
+        coEvery { processor.translateBatch(any(), any()) } answers {
+            events += "translate"
+            firstArg<MutableMap<String, PageTranslation>>().values.forEach {
+                it.blocks.forEach { b -> b.translation = "hola" }
+                it.translationStatus = StageStatus.READY
+            }
+        }
+        coEvery { processor.inpaint(any(), any(), any(), any(), any()) } answers {
+            events += "inpaint:${firstArg<String>()}"
+            thirdArg<PageTranslation>().inpaintStatus = StageStatus.READY
+            null
+        }
+
+        val result = coordinator.execute(
+            chapterKey = "ch-staged-basic",
+            orderedPageKeys = listOf("p1.jpg", "p2.jpg"),
+            streamProvider = { ByteArrayInputStream(ByteArray(0)) },
+            store = store,
+            progress = MutableStateFlow(BatchPageOperation.Progress("ch-staged-basic", 0, 2, "INITIALIZING")),
+            stagedLowRam = true,
+        )
+
+        result.isFinished shouldBe true
+        result.currentStage shouldBe "COMPLETED"
+        events shouldBe listOf(
+            "ocr:p1.jpg",
+            "ocr:p2.jpg",
+            "release:ocr",
+            "translate",
+            "release:translator",
+            "inpaint:p1.jpg",
+            "inpaint:p2.jpg",
+            "release:inpaint",
+        )
+    }
 }

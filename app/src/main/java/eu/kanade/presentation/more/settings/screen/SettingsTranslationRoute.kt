@@ -96,6 +96,11 @@ data object SettingsTranslationRoute : NavKey, SearchableRoute {
                 title = stringResource(ATMR.strings.pref_confirm_pretranslate),
                 subtitle = stringResource(ATMR.strings.pref_confirm_pretranslate_summary),
             ),
+            Preference.PreferenceItem.SwitchPreference(
+                preference = translationPreferences.translationBatchStagedLowRam(),
+                title = stringResource(ATMR.strings.pref_batch_staged_low_ram),
+                subtitle = stringResource(ATMR.strings.pref_batch_staged_low_ram_summary),
+            ),
             getTranslationLangGroup(translationPreferences),
             getInpaintingModeGroup(translationPreferences),
             getColorizationGroup(translationPreferences),

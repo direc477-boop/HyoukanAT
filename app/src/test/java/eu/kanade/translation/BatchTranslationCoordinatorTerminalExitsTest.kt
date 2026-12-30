@@ -208,7 +208,7 @@ class BatchTranslationCoordinatorTerminalExitsTest {
         // an active job so the coordinator call is reached, then make it explode.
         val activeJob = CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { awaitCancellation() }
         coEvery {
-            pageOperation.execute(any(), any(), any(), any(), any(), any(), any(), any(), any())
+            pageOperation.execute(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
         } throws RuntimeException("provider exploded")
 
         try {

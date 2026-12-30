@@ -68,8 +68,9 @@ internal class BatchPageOperation(
         onProgress: ((Progress) -> Unit)? = null,
         colorizeOnly: Boolean = false,
         prepareStream: (suspend (String) -> Unit)? = null,
-    ): Progress = if (colorizeOnly) {
-        executeColorizeOnly(
+        stagedLowRam: Boolean = false,
+    ): Progress = when {
+        colorizeOnly -> executeColorizeOnly(
             chapterKey = chapterKey,
             orderedPageKeys = orderedPageKeys,
             streamProvider = streamProvider,
@@ -79,8 +80,18 @@ internal class BatchPageOperation(
             onProgress = onProgress,
             prepareStream = prepareStream,
         )
-    } else {
-        executeBatch(
+        stagedLowRam -> executeBatchStaged(
+            chapterKey = chapterKey,
+            orderedPageKeys = orderedPageKeys,
+            streamProvider = streamProvider,
+            store = store,
+            companionDir = companionDir,
+            inpaintingEnabled = inpaintingEnabled,
+            chunkSize = chunkSize,
+            progress = progress,
+            onProgress = onProgress,
+        )
+        else -> executeBatch(
             chapterKey = chapterKey,
             orderedPageKeys = orderedPageKeys,
             streamProvider = streamProvider,
@@ -602,6 +613,437 @@ internal class BatchPageOperation(
         val finalProgress = Progress(chapterKey, totalCount, totalCount, "COMPLETED", isFinished = true)
         publish(progress, finalProgress, onProgress)
         return finalProgress
+    }
+
+    /**
+     * Staged low-RAM chapter batch execution: runs one model family at a time
+     * across the entire chapter and releases each engine before the next stage:
+     * 1. Detector + OCR -> releaseDetectionAndOcrSessions()
+     * 2. Translation -> translator.releaseResources()
+     * 3. Inpainting -> releaseInpaintingSessions()
+     * 4. Colorization (+ FFDNet) -> coloringEngine.close()
+     * 5. Upscaling -> upscaler.close()
+     */
+    private suspend fun executeBatchStaged(
+        chapterKey: String,
+        orderedPageKeys: List<String>,
+        streamProvider: (String) -> InputStream,
+        store: ChapterTranslationStore,
+        companionDir: UniFile?,
+        inpaintingEnabled: Boolean,
+        chunkSize: Int,
+        progress: MutableStateFlow<Progress>,
+        onProgress: ((Progress) -> Unit)?,
+    ): Progress {
+        val totalCount = orderedPageKeys.size
+        val currentState = store.state.value
+
+        prepareEngines()
+        val expectedFingerprints = expectedFingerprintsProvider?.invoke()
+        val recognitionEngine = recognitionEngineProvider()
+        val translator = translatorProvider()
+
+        // Resume scan
+        val completedKeys = orderedPageKeys.filter { key ->
+            val page = currentState[key]
+            isTranslationReusable(page, expectedFingerprints, inpaintingEnabled)
+        }.toSet()
+
+        var completedCount = completedKeys.size
+        publish(progress, Progress(chapterKey, completedCount, totalCount, "RESUME_CHECK"), onProgress)
+        logcat(LogPriority.INFO) {
+            "BatchStagedLowRam: chapter $chapterKey has $completedCount/$totalCount pages already completed"
+        }
+
+        val remainingKeys = orderedPageKeys.filter { it !in completedKeys }
+        if (remainingKeys.isEmpty()) {
+            val finalProgress = Progress(chapterKey, totalCount, totalCount, "COMPLETED", isFinished = true)
+            publish(progress, finalProgress, onProgress)
+            return finalProgress
+        }
+
+        val hasColorizer = processor.activeColorizationEngine() != null
+        val hasUpscaler = processor.activeUpscalingEngine() != null
+
+        // Stage 1: Detector + OCR across the full chapter, then release detector/OCR sessions.
+        publish(progress, Progress(chapterKey, completedCount, totalCount, "OCR_BARRIER"), onProgress)
+        val analyzedPages = LinkedHashMap<String, PageTranslation>()
+        val textlessPendingPostProcess = LinkedHashMap<String, Pair<PageTranslation, String?>>()
+
+        try {
+            for (pageKey in remainingKeys) {
+                val existing = store.state.value[pageKey]
+                val ocrMatches = expectedFingerprints == null ||
+                    existing?.ocrFingerprint == null ||
+                    existing.ocrFingerprint == expectedFingerprints.ocr
+                if (existing != null && existing.ocrStatus == StageStatus.READY && existing.blocks.isNotEmpty() && ocrMatches) {
+                    analyzedPages[pageKey] = existing.toDraft()
+                } else {
+                    val decoded = try {
+                        processor.decodeImage(pageKey, { streamProvider(pageKey) }) { recognitionEngine }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (deferred: LowMemoryDecodeDeferredException) {
+                        logcat(LogPriority.ERROR, deferred) {
+                            "BatchStagedLowRam: low-memory decode deferred for $pageKey"
+                        }
+                        null
+                    }
+                    if (decoded == null) {
+                        val err = "Failed to decode page image for $pageKey during OCR pass"
+                        logcat(LogPriority.ERROR) { err }
+                        store.updatePageFromCurrentSnapshot(pageKey, "batch:decode-failed") { current ->
+                            (current ?: PageTranslation(sourceFileName = pageKey)).apply {
+                                ocrStatus = StageStatus.FAILED
+                                translationStatus = StageStatus.FAILED
+                                inpaintStatus = StageStatus.FAILED
+                                errorMessage = err
+                            }
+                        }
+                        val failProgress = Progress(chapterKey, completedCount, totalCount, "FAILED", isFinished = true, error = err)
+                        publish(progress, failProgress, onProgress)
+                        return failProgress
+                    }
+
+                    val page = try {
+                        processor.analyze(pageKey, decoded.bitmap, recognitionEngine).apply {
+                            originalImgWidth = decoded.originalWidth.toFloat()
+                            originalImgHeight = decoded.originalHeight.toFloat()
+                            decodeSampleSize = decoded.sampleSize
+                            sourceFingerprint = decoded.sourceFingerprint
+                            ocrFingerprint = expectedFingerprints?.ocr
+                        }
+                    } finally {
+                        processor.releaseDecoded(decoded)
+                    }
+                    analyzedPages[pageKey] = page
+
+                    val priorColoredFingerprint = store.state.value[pageKey]
+                        ?.takeIf { it.isColorizeOnlyComplete && it.sourceFingerprint != null }
+                        ?.sourceFingerprint
+
+                    store.updatePageFromCurrentSnapshot(pageKey, "batch:ocr") { page }
+
+                    if (page.blocks.isEmpty() || page.isTextlessTerminal) {
+                        if (!page.isBlankSpacerTerminal && (hasColorizer || hasUpscaler)) {
+                            textlessPendingPostProcess[pageKey] = page to priorColoredFingerprint
+                        } else {
+                            completedCount++
+                            publish(progress, Progress(chapterKey, completedCount, totalCount, "OCR_BARRIER"), onProgress)
+                        }
+                    }
+                }
+            }
+        } finally {
+            runCatching { recognitionEngine.releaseDetectionAndOcrSessions() }
+        }
+
+        val pagesNeedingWork = analyzedPages.filterValues { it.blocks.isNotEmpty() && !it.isTextlessTerminal }
+        if (pagesNeedingWork.isEmpty() && textlessPendingPostProcess.isEmpty()) {
+            runCatching { recognitionEngine.releaseInpaintingSessions() }
+            val finalProgress = Progress(chapterKey, totalCount, totalCount, "COMPLETED", isFinished = true)
+            publish(progress, finalProgress, onProgress)
+            return finalProgress
+        }
+
+        // Stage 2: Translation across all pages with text, then release translator resources.
+        val translatedPages = LinkedHashMap<String, PageTranslation>()
+        if (pagesNeedingWork.isNotEmpty()) {
+            publish(progress, Progress(chapterKey, completedCount, totalCount, "TRANSLATING"), onProgress)
+            try {
+                val entries = pagesNeedingWork.entries.toList()
+                for (chunk in entries.chunked(chunkSize)) {
+                    val chunkMap = chunk.associate { it.key to it.value.detachedCopy() }.toMutableMap()
+                    processor.translateBatch(chunkMap, translator)
+
+                    for ((pageKey, translatedPage) in chunkMap) {
+                        translatedPage.translationFingerprint = expectedFingerprints?.translation
+                        store.updatePageFromCurrentSnapshot(pageKey, "batch:translate") { translatedPage }
+                        translatedPages[pageKey] = translatedPage
+                    }
+                }
+            } finally {
+                runCatching { translator.releaseResources() }
+            }
+        }
+
+        // Stage 3: Inpainting across all translated pages, then release inpainting sessions.
+        if (translatedPages.isNotEmpty()) {
+            publish(progress, Progress(chapterKey, completedCount, totalCount, "INPAINTING"), onProgress)
+            try {
+                for ((pageKey, translatedPage) in translatedPages) {
+                    if (inpaintingEnabled) {
+                        val decoded = try {
+                            processor.decodeImage(pageKey, { streamProvider(pageKey) }) { recognitionEngine }
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (deferred: LowMemoryDecodeDeferredException) {
+                            logcat(LogPriority.WARN, deferred) {
+                                "BatchStagedLowRam: low-memory decode deferred for inpaint on $pageKey; using original image fallback"
+                            }
+                            null
+                        }
+                        if (decoded != null) {
+                            var alignedBitmap = decoded.bitmap
+                            var scaledTemp: android.graphics.Bitmap? = null
+                            try {
+                                val targetW = translatedPage.imgWidth.toInt()
+                                val targetH = translatedPage.imgHeight.toInt()
+                                if (targetW > 0 && targetH > 0 &&
+                                    (alignedBitmap.width != targetW || alignedBitmap.height != targetH)
+                                ) {
+                                    scaledTemp = try {
+                                        android.graphics.Bitmap.createScaledBitmap(alignedBitmap, targetW, targetH, true)
+                                    } catch (oom: OutOfMemoryError) {
+                                        logcat(LogPriority.ERROR, oom) {
+                                            "BatchStagedLowRam: OOM aligning bitmap for inpaint on $pageKey"
+                                        }
+                                        null
+                                    }
+                                    if (scaledTemp != null) {
+                                        alignedBitmap = scaledTemp
+                                    } else {
+                                        translatedPage.inpaintStatus = StageStatus.FAILED
+                                        translatedPage.inpaintError = "Out of memory aligning inpaint bitmap"
+                                        translatedPage.originalImageFallback = true
+                                    }
+                                }
+                                if (!translatedPage.originalImageFallback || scaledTemp != null ||
+                                    (targetW <= 0 || targetH <= 0 || (decoded.bitmap.width == targetW && decoded.bitmap.height == targetH))
+                                ) {
+                                    processor.inpaint(pageKey, alignedBitmap, translatedPage, recognitionEngine, companionDir)
+                                    if (translatedPage.inpaintStatus == StageStatus.READY) {
+                                        translatedPage.inpaintFingerprint = expectedFingerprints?.inpaint
+                                    }
+                                }
+                            } finally {
+                                if (scaledTemp != null && scaledTemp !== decoded.bitmap && !scaledTemp.isRecycled) {
+                                    scaledTemp.recycle()
+                                }
+                                processor.releaseDecoded(decoded)
+                            }
+                        } else {
+                            translatedPage.inpaintStatus = StageStatus.READY
+                            translatedPage.originalImageFallback = true
+                        }
+                    } else {
+                        translatedPage.inpaintStatus = StageStatus.READY
+                        translatedPage.originalImageFallback = true
+                    }
+
+                    if (!hasColorizer && !hasUpscaler) {
+                        try {
+                            store.updatePageFromCurrentSnapshot(pageKey, "batch:commit") { translatedPage }
+                        } finally {
+                            processor.releasePageBitmaps(translatedPage)
+                        }
+                        completedCount++
+                        publish(progress, Progress(chapterKey, completedCount, totalCount, "INPAINTING"), onProgress)
+                    } else {
+                        store.updatePageFromCurrentSnapshot(pageKey, "batch:inpaint") { translatedPage }
+                        // Release bitmap immediately when persisted to companionDir so RAM stays flat.
+                        if (companionDir != null) {
+                            processor.releasePageBitmaps(translatedPage)
+                        }
+                    }
+                }
+            } finally {
+                runCatching { recognitionEngine.releaseInpaintingSessions() }
+            }
+        } else {
+            runCatching { recognitionEngine.releaseInpaintingSessions() }
+        }
+
+        // Stage 4: Colorization (+ FFDNet) across the full chapter, then close colorization runtime.
+        if (hasColorizer) {
+            val coloringEngine = processor.activeColorizationEngine()
+            if (coloringEngine != null) {
+                coloringEngine.resetChapterPalette()
+                publish(progress, Progress(chapterKey, completedCount, totalCount, "COLORING"), onProgress)
+                try {
+                    for (pageKey in remainingKeys) {
+                        val translatedPage = translatedPages[pageKey]
+                        if (translatedPage != null) {
+                            val diskBitmap = if (translatedPage.cleanedBitmap == null) {
+                                decodeCompanionBitmap(companionDir, translatedPage.cleanedImageName)
+                            } else {
+                                null
+                            }
+                            val inputBitmap = translatedPage.cleanedBitmap ?: diskBitmap
+                            try {
+                                if (inputBitmap != null) {
+                                    processor.colorize(
+                                        pageKey = pageKey,
+                                        page = translatedPage,
+                                        coloringEngine = coloringEngine,
+                                        companionDir = companionDir,
+                                        base = inputBitmap,
+                                    )
+                                } else {
+                                    translatedPage.coloringStatus = StageStatus.SKIPPED
+                                }
+                            } finally {
+                                if (diskBitmap != null && diskBitmap !== translatedPage.coloredBitmap && !diskBitmap.isRecycled) {
+                                    diskBitmap.recycle()
+                                }
+                            }
+                            if (!hasUpscaler) {
+                                try {
+                                    processor.handOffColoredBitmapForDisplay(translatedPage)
+                                    store.updatePageFromCurrentSnapshot(pageKey, "batch:commit") { translatedPage }
+                                } finally {
+                                    processor.releasePageBitmaps(translatedPage)
+                                }
+                                completedCount++
+                                publish(progress, Progress(chapterKey, completedCount, totalCount, "COLORING"), onProgress)
+                            } else {
+                                store.updatePageFromCurrentSnapshot(pageKey, "batch:colorize") { translatedPage }
+                                if (companionDir != null) {
+                                    processor.releasePageBitmaps(translatedPage)
+                                }
+                            }
+                        } else {
+                            val textlessEntry = textlessPendingPostProcess[pageKey] ?: continue
+                            val (textlessPage, priorColoredFingerprint) = textlessEntry
+                            if (priorColoredFingerprint != textlessPage.sourceFingerprint) {
+                                val decoded = try {
+                                    processor.decodeImage(pageKey, { streamProvider(pageKey) }) { recognitionEngine }
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (_: LowMemoryDecodeDeferredException) {
+                                    null
+                                }
+                                if (decoded != null) {
+                                    try {
+                                        processor.colorize(
+                                            pageKey = pageKey,
+                                            page = textlessPage,
+                                            coloringEngine = coloringEngine,
+                                            companionDir = companionDir,
+                                            base = decoded.bitmap,
+                                            fromOriginal = true,
+                                        )
+                                    } finally {
+                                        processor.releaseDecoded(decoded)
+                                    }
+                                }
+                            }
+                            if (!hasUpscaler) {
+                                try {
+                                    processor.handOffColoredBitmapForDisplay(textlessPage)
+                                    store.updatePageFromCurrentSnapshot(pageKey, "batch:colorize-textless") { textlessPage }
+                                } finally {
+                                    processor.releasePageBitmaps(textlessPage)
+                                }
+                                completedCount++
+                                publish(progress, Progress(chapterKey, completedCount, totalCount, "COLORING"), onProgress)
+                            } else {
+                                store.updatePageFromCurrentSnapshot(pageKey, "batch:colorize-textless") { textlessPage }
+                                if (companionDir != null) {
+                                    processor.releasePageBitmaps(textlessPage)
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    runCatching { coloringEngine.close() }
+                }
+            }
+        }
+
+        // Stage 5: Upscaling across the full chapter, then close upscaling runtime.
+        if (hasUpscaler) {
+            val upscaler = processor.activeUpscalingEngine()
+            if (upscaler != null) {
+                publish(progress, Progress(chapterKey, completedCount, totalCount, "UPSCALING"), onProgress)
+                try {
+                    for (pageKey in remainingKeys) {
+                        val translatedPage = translatedPages[pageKey]
+                        if (translatedPage != null) {
+                            if (translatedPage.coloringStatus == StageStatus.READY && translatedPage.coloredBitmap == null) {
+                                translatedPage.coloredBitmap = decodeCompanionBitmap(companionDir, translatedPage.coloredImageName)
+                            } else if (translatedPage.cleanedBitmap == null) {
+                                translatedPage.cleanedBitmap = decodeCompanionBitmap(companionDir, translatedPage.cleanedImageName)
+                            }
+                            try {
+                                processor.upscale(pageKey, translatedPage, upscaler, companionDir)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (t: Throwable) {
+                                if (t is VirtualMachineError || t is ThreadDeath) throw t
+                                if (translatedPage.coloredBitmap != null) {
+                                    translatedPage.coloringStatus = StageStatus.FAILED
+                                    translatedPage.coloringError = t.message ?: "Upscaling failed"
+                                } else {
+                                    translatedPage.translationStatus = StageStatus.FAILED
+                                    translatedPage.translationError = t.message ?: "Upscaling failed"
+                                }
+                            }
+                            try {
+                                processor.handOffColoredBitmapForDisplay(translatedPage)
+                                store.updatePageFromCurrentSnapshot(pageKey, "batch:commit") { translatedPage }
+                            } finally {
+                                processor.releasePageBitmaps(translatedPage)
+                            }
+                            completedCount++
+                            publish(progress, Progress(chapterKey, completedCount, totalCount, "UPSCALING"), onProgress)
+                        } else {
+                            val textlessEntry = textlessPendingPostProcess[pageKey] ?: continue
+                            val (textlessPage, _) = textlessEntry
+                            if (textlessPage.coloringStatus == StageStatus.READY) {
+                                if (textlessPage.coloredBitmap == null) {
+                                    textlessPage.coloredBitmap = decodeCompanionBitmap(companionDir, textlessPage.coloredImageName)
+                                }
+                                try {
+                                    processor.upscale(pageKey, textlessPage, upscaler, companionDir)
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (t: Throwable) {
+                                    if (t is VirtualMachineError || t is ThreadDeath) throw t
+                                    textlessPage.coloringStatus = StageStatus.FAILED
+                                    textlessPage.coloringError = t.message ?: "Upscaling failed"
+                                }
+                                try {
+                                    processor.handOffColoredBitmapForDisplay(textlessPage)
+                                    store.updatePageFromCurrentSnapshot(pageKey, "batch:upscale-textless") { textlessPage }
+                                } finally {
+                                    processor.releasePageBitmaps(textlessPage)
+                                }
+                            } else {
+                                processor.upscaleOriginalTextlessPage(
+                                    pageKey = pageKey,
+                                    streamFn = { streamProvider(pageKey) },
+                                    store = store,
+                                    companionDir = companionDir,
+                                    origin = PageWriteOrigin.BATCH,
+                                )
+                            }
+                            completedCount++
+                            publish(progress, Progress(chapterKey, completedCount, totalCount, "UPSCALING"), onProgress)
+                        }
+                    }
+                } finally {
+                    runCatching { upscaler.close() }
+                }
+            }
+        }
+
+        val finalProgress = Progress(chapterKey, totalCount, totalCount, "COMPLETED", isFinished = true)
+        publish(progress, finalProgress, onProgress)
+        return finalProgress
+    }
+
+    private fun decodeCompanionBitmap(companionDir: UniFile?, fileName: String?): android.graphics.Bitmap? {
+        if (companionDir == null || fileName.isNullOrBlank()) return null
+        val file = companionDir.findFile(fileName) ?: return null
+        return try {
+            file.openInputStream().use { input ->
+                android.graphics.BitmapFactory.decodeStream(input)
+            }
+        } catch (t: Throwable) {
+            logcat(LogPriority.WARN, t) { "BatchStagedLowRam: failed to decode companion image $fileName" }
+            null
+        }
     }
 
     private fun isTranslationReusable(

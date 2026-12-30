@@ -895,6 +895,11 @@ internal class BatchTranslationCoordinator(
                                 prepareStream = onlineColorizePlan?.let { plan ->
                                     { pageKey -> plan.prepareStream(pageKey) }
                                 },
+                                stagedLowRam = try {
+                                    (translationPreferences.translationBatchStagedLowRam().get() as Any?) as? Boolean ?: true
+                                } catch (_: ClassCastException) {
+                                    true
+                                },
                             )
                             if (result.error != null) {
                                 tracker?.abort(batchOrderedPageKeys.toSet(), result.error)

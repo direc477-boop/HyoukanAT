@@ -19,4 +19,10 @@ interface TextTranslator : Closeable {
     suspend fun translatePage(pageKey: String, page: PageTranslation) {
         translate(linkedMapOf(pageKey to page))
     }
+
+    /**
+     * Releases heavy on-device model sessions without permanently closing the
+     * translator, so subsequent chapters can lazily re-initialize it.
+     */
+    fun releaseResources() {}
 }

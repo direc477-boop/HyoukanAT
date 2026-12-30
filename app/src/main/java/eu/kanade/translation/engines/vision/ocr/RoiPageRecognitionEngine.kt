@@ -615,6 +615,8 @@ class RoiPageRecognitionEngine(
                 } else {
                     logcat(LogPriority.INFO) { "Neural inpaint init: FAST mode; skipping neural session initialization" }
                 }
+                runCatching { inpainting?.close() }
+                runCatching { litertInpainting?.close() }
                 inpainting = localInpainting
                 litertInpainting = localLiteRT
                 pageInpainter = PageInpaintingEngine(
@@ -673,7 +675,7 @@ class RoiPageRecognitionEngine(
     }
 
     override suspend fun analyze(bitmap: Bitmap): PageTranslation {
-        if (!initialized) initialize()
+        if (!initialized || detector == null || roiOcrEngine == null) initialize()
         // bail before any ONNX call if the engine was closed
         // cooperatively (stop()/language-change raced this call). See [closed].
         if (closed) throw IllegalStateException("ONNX recognition engine closed before analyze")
@@ -1330,7 +1332,7 @@ class RoiPageRecognitionEngine(
     }
 
     override suspend fun inpaint(bitmap: Bitmap, pageTranslation: PageTranslation): Bitmap? {
-        if (!initialized) initialize()
+        if (pageInpainter == null && !initialized) initialize()
         if (closed) {
             pageTranslation.inpaintStatus = StageStatus.FAILED
             pageTranslation.errorMessage = "ONNX recognition engine closed before inpaint"
@@ -1721,6 +1723,69 @@ class RoiPageRecognitionEngine(
         }
         pageInpainter = null
         initialized = false
+    }
+
+    override fun releaseDetectionAndOcrSessions() {
+        val lockAcquired = nativeGuard.tryLock()
+        if (!lockAcquired) {
+            logcat(LogPriority.WARN) {
+                "RoiPageRecognitionEngine.releaseDetectionAndOcrSessions: nativeGuard held; skipping release"
+            }
+            return
+        }
+        try {
+            runCatching { detector?.close() }
+            detector = null
+            runCatching { roiOcrEngine?.close() }
+            roiOcrEngine = null
+            paddlePageOcrCoordinator = null
+            paddleBatchGovernor = null
+            paddleDynamicBatchPolicy = null
+            paddleBatchGovernorReason = "not_paddle"
+            runCatching { hybridPaddleEngine?.close() }
+            hybridPaddleEngine = null
+            runCatching { hybridPaddleDet?.close() }
+            hybridPaddleDet = null
+            hybridPaddleCoordinator = null
+            hybridPaddleInitAttempted = false
+            runCatching { panelDetector?.close() }
+            panelDetector = null
+            runCatching { bubbleSegmenter?.close() }
+            bubbleSegmenter = null
+            initialized = false
+            logcat(LogPriority.INFO) {
+                "RoiPageRecognitionEngine: released detector/OCR sessions (inpainting kept ready)"
+            }
+        } finally {
+            nativeGuard.unlock()
+        }
+    }
+
+    override fun releaseInpaintingSessions() {
+        val lockAcquired = nativeGuard.tryLock()
+        if (!lockAcquired) {
+            logcat(LogPriority.WARN) {
+                "RoiPageRecognitionEngine.releaseInpaintingSessions: nativeGuard held; skipping release"
+            }
+            return
+        }
+        try {
+            runCatching { inpainting?.close() }
+            inpainting = null
+            runCatching { litertInpainting?.close() }
+            litertInpainting = null
+            pageInpainter = null
+            if (detector == null) {
+                runCatching { paddleDet?.close() }
+                paddleDet = null
+                initialized = false
+            }
+            logcat(LogPriority.INFO) {
+                "RoiPageRecognitionEngine: released inpainting sessions"
+            }
+        } finally {
+            nativeGuard.unlock()
+        }
     }
 
     override fun close() {

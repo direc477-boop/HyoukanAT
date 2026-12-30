@@ -25,6 +25,19 @@ interface PageRecognitionEngine : Closeable {
      */
     fun forceReleaseNativeBuffers() {}
 
+    /**
+     * Releases detector and OCR native sessions while keeping inpainting ready
+     * for staged low-RAM chapter batching. Subsequent [analyze] calls lazily
+     * re-initialize detector and OCR.
+     */
+    fun releaseDetectionAndOcrSessions() {}
+
+    /**
+     * Releases inpainting native sessions after the batch inpainting pass while
+     * leaving the engine re-initializable for later chapters or reader pages.
+     */
+    fun releaseInpaintingSessions() {}
+
     suspend fun recognize(bitmap: Bitmap): PageTranslation {
         val pageTranslation = analyze(bitmap)
         pageTranslation.cleanedBitmap = inpaint(bitmap, pageTranslation)

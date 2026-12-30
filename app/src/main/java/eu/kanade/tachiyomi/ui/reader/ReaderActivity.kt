@@ -589,6 +589,8 @@ class ReaderActivity : BaseActivity() {
                         onTranslationEngineCategoryChange = { viewModel.setTranslationEngineCategory(it) },
                         onTranslationStandardEngineChange = { viewModel.setTranslationStandardEngine(it) },
                         onTranslationDeeplApiKeyChange = { viewModel.setTranslationDeeplApiKey(it) },
+                        onTranslationAzureApiKeyChange = { viewModel.setTranslationAzureApiKey(it) },
+                        onTranslationAzureRegionChange = { viewModel.setTranslationAzureRegion(it) },
                         onTranslationAiEngineChange = { viewModel.setTranslationAiEngine(it) },
                         onTranslationAiApiKeyChange = { viewModel.setTranslationAiApiKey(it) },
                         onTranslationAiBaseUrlChange = { viewModel.setTranslationAiBaseUrl(it) },

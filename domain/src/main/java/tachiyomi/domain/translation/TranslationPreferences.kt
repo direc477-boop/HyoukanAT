@@ -18,7 +18,7 @@ enum class TranslationEngineCategory { STANDARD, AI_MODEL }
  * (Japanese→English only). Keeps the list scalable for future providers
  * such as Microsoft or Yandex.
  */
-enum class StandardEngine { MLKIT, GOOGLE, DEEPL, FUMETO }
+enum class StandardEngine { MLKIT, GOOGLE, BING_EDGE, AZURE, DEEPL, FUMETO }
 
 /**
  * AI model translators. Each provider has its own API key and model
@@ -192,6 +192,20 @@ class TranslationPreferences(
      */
     fun translationDeeplApiKey() =
         preferenceStore.getString("__PRIVATE_translation_deepl_api_key", "")
+
+    /**
+     * Microsoft Azure Translator (Standard engine) API key. Stored private
+     * (Keystore-encrypted, excluded from default backups, masked in UI).
+     */
+    fun translationAzureApiKey() =
+        preferenceStore.getString("__PRIVATE_translation_azure_api_key", "")
+
+    /**
+     * Optional Azure Translator resource region (e.g. `eastus`, `westeurope`).
+     * Leave blank or `global` for global multi-service resources.
+     */
+    fun translationAzureRegion() =
+        preferenceStore.getString("translation_azure_region", "")
     //endregion
 
     //region AI-only preferences

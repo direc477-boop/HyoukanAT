@@ -60,6 +60,8 @@ internal fun TranslationEngineSection(
     onTranslationEngineCategoryChange: (TranslationEngineCategory) -> Unit,
     onTranslationStandardEngineChange: (StandardEngine) -> Unit,
     onTranslationDeeplApiKeyChange: (String) -> Unit,
+    onTranslationAzureApiKeyChange: (String) -> Unit = {},
+    onTranslationAzureRegionChange: (String) -> Unit = {},
     onTranslationAiEngineChange: (AiEngine) -> Unit,
     onTranslationAiApiKeyChange: (String) -> Unit,
     onTranslationAiBaseUrlChange: (String) -> Unit,
@@ -86,6 +88,8 @@ internal fun TranslationEngineSection(
             state = state,
             onStandardEngineChange = onTranslationStandardEngineChange,
             onDeeplApiKeyChange = onTranslationDeeplApiKeyChange,
+            onAzureApiKeyChange = onTranslationAzureApiKeyChange,
+            onAzureRegionChange = onTranslationAzureRegionChange,
         )
     } else {
         AiEngineCard(
@@ -104,6 +108,8 @@ private fun StandardEngineCard(
     state: TranslationSettingsState,
     onStandardEngineChange: (StandardEngine) -> Unit,
     onDeeplApiKeyChange: (String) -> Unit,
+    onAzureApiKeyChange: (String) -> Unit,
+    onAzureRegionChange: (String) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -122,6 +128,35 @@ private fun StandardEngineCard(
             onSelect = onStandardEngineChange,
             placeholder = stringResource(ATMR.strings.translation_section_translator),
         )
+
+        if (state.standardEngine == StandardEngine.BING_EDGE) {
+            Text(
+                text = stringResource(ATMR.strings.reader_translation_engine_bing_edge_summary),
+                fontSize = 10.sp,
+                color = DesignTokens.TextMuted,
+            )
+        }
+
+        if (state.standardEngine == StandardEngine.AZURE) {
+            SecretKeyField(
+                label = stringResource(ATMR.strings.reader_translation_azure_api_key),
+                value = state.azureApiKey,
+                onValueChange = onAzureApiKeyChange,
+            )
+            OutlinedTextField(
+                value = state.azureRegion,
+                onValueChange = onAzureRegionChange,
+                label = { Text(stringResource(ATMR.strings.reader_translation_azure_region), fontSize = 11.sp) },
+                placeholder = { Text("eastus / westeurope / global", fontSize = 11.sp) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                ),
+                singleLine = true,
+            )
+        }
 
         if (state.standardEngine == StandardEngine.DEEPL) {
             SecretKeyField(

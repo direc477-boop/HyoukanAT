@@ -43,6 +43,10 @@
     <string name="pref_translation_type_ai">AI model translator</string>
     <string name="pref_standard_engine">Standard engine</string>
     <string name="pref_deepl_api_key">DeepL API key</string>
+    <string name="pref_azure_api_key">Azure Translator API key</string>
+    <string name="pref_azure_region">Azure region (optional)</string>
+    <string name="pref_azure_region_summary">Leave empty for global resource, or enter region (e.g. eastus, westeurope)</string>
+    <string name="pref_bing_edge_summary">Uses Microsoft Edge\'s free web translator (no API key required)</string>
     <string name="pref_ai_provider">AI provider</string>
     <string name="pref_ai_api_key_gemini">Gemini API key</string>
     <string name="pref_ai_api_key_openrouter">OpenRouter API key</string>
@@ -258,6 +262,9 @@
     <string name="reader_translation_ocr_paddle_summary">Fast on-device</string>
     <string name="reader_translation_ocr_mlkit_summary">Universal Latin/CJK</string>
     <string name="reader_translation_deepl_api_key">DeepL API key</string>
+    <string name="reader_translation_azure_api_key">Azure Translator API key</string>
+    <string name="reader_translation_azure_region">Azure region (optional)</string>
+    <string name="reader_translation_engine_bing_edge_summary">Free Microsoft Edge translator (no API key required)</string>
     <string name="reader_translation_engine_fumeto_summary">On-device Japanese→English model (CPU, page context)</string>
 
     <!-- Translation settings shared section headings -->

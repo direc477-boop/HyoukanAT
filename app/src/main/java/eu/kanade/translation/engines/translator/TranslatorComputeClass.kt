@@ -1,11 +1,13 @@
 package eu.kanade.translation.engines.translator
 import eu.kanade.translation.engines.translator.fumeto.FumetoTranslateEngine
+import eu.kanade.translation.engines.translator.providers.AzureTranslator
 import eu.kanade.translation.engines.translator.providers.DeepLTranslator
 import eu.kanade.translation.engines.translator.providers.DeepSeekTranslator
 import eu.kanade.translation.engines.translator.providers.GeminiTranslator
 import eu.kanade.translation.engines.translator.providers.GoogleTranslator
 import eu.kanade.translation.engines.translator.providers.LmStudioTranslator
 import eu.kanade.translation.engines.translator.providers.MLKitTranslator
+import eu.kanade.translation.engines.translator.providers.MicrosoftEdgeTranslator
 import eu.kanade.translation.engines.translator.providers.OpenRouterTranslator
 import tachiyomi.domain.translation.TranslationEngineCategory
 
@@ -51,6 +53,8 @@ enum class TranslatorComputeClass {
                 is DeepSeekTranslator,
                 is LmStudioTranslator,
                 is DeepLTranslator,
+                is AzureTranslator,
+                is MicrosoftEdgeTranslator,
                 is GoogleTranslator,
                 -> REMOTE_IO
                 else -> REMOTE_IO

@@ -29,6 +29,18 @@ class TranslatorComputeClassTest {
             StandardTranslatorKind.DEEPL.name,
             null,
         ) shouldBe TranslatorComputeClass.REMOTE_IO
+
+        TranslatorComputeClass.forConfiguration(
+            TranslationEngineCategory.STANDARD,
+            StandardTranslatorKind.BING_EDGE.name,
+            null,
+        ) shouldBe TranslatorComputeClass.REMOTE_IO
+
+        TranslatorComputeClass.forConfiguration(
+            TranslationEngineCategory.STANDARD,
+            StandardTranslatorKind.AZURE.name,
+            null,
+        ) shouldBe TranslatorComputeClass.REMOTE_IO
     }
 
     @Test

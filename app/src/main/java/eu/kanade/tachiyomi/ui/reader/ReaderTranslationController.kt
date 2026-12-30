@@ -877,6 +877,14 @@ internal class ReaderTranslationController(
         translationPreferences.translationDeeplApiKey().set(key)
     }
 
+    internal fun setTranslationAzureApiKey(key: String) {
+        translationPreferences.translationAzureApiKey().set(key)
+    }
+
+    internal fun setTranslationAzureRegion(region: String) {
+        translationPreferences.translationAzureRegion().set(region.trim())
+    }
+
     internal fun setTranslationAiEngine(engine: AiEngine) {
         translationPreferences.translationAiEngine().set(engine)
     }

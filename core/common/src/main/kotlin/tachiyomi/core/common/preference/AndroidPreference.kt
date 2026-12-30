@@ -88,6 +88,42 @@ sealed class AndroidPreference<T>(
         }
     }
 
+    /**
+     * Encrypted variant of [StringPrimitive] used automatically for private
+     * preferences (`__PRIVATE_*`). Encrypts non-empty values at rest with
+     * [PreferenceCrypto] (Android Keystore AES-256-GCM) and transparently
+     * migrates legacy plaintext values on first read.
+     */
+    class EncryptedStringPrimitive(
+        preferences: SharedPreferences,
+        keyFlow: Flow<String?>,
+        key: String,
+        defaultValue: String,
+    ) : AndroidPreference<String>(preferences, keyFlow, key, defaultValue) {
+        override fun read(
+            preferences: SharedPreferences,
+            key: String,
+            defaultValue: String,
+        ): String {
+            val raw = preferences.getString(key, null) ?: return defaultValue
+            if (raw.isEmpty()) return raw
+            if (PreferenceCrypto.isEncrypted(raw)) {
+                return PreferenceCrypto.decrypt(raw) ?: defaultValue
+            }
+            // Transparently re-encrypt legacy plaintext value in place.
+            val encrypted = PreferenceCrypto.encrypt(raw)
+            if (encrypted != raw) {
+                preferences.edit { putString(key, encrypted) }
+            }
+            return raw
+        }
+
+        override fun write(key: String, value: String): Editor.() -> Unit = {
+            val stored = if (value.isEmpty()) "" else PreferenceCrypto.encrypt(value)
+            putString(key, stored)
+        }
+    }
+
     class LongPrimitive(
         preferences: SharedPreferences,
         keyFlow: Flow<String?>,

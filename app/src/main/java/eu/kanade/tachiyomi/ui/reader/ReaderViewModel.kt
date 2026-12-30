@@ -274,7 +274,11 @@ class ReaderViewModel(
             combine(
                 translationPreferences.translationEngineCategory().changes(),
                 translationPreferences.translationStandardEngine().changes(),
-                translationPreferences.translationDeeplApiKey().changes(),
+                combine(
+                    translationPreferences.translationDeeplApiKey().changes(),
+                    translationPreferences.translationAzureApiKey().changes(),
+                    translationPreferences.translationAzureRegion().changes(),
+                ) { deeplKey, azureKey, azureRegion -> Triple(deeplKey, azureKey, azureRegion) },
                 translationPreferences.translationAiEngine().changes(),
             ) { a, b, c, d -> Quad(a, b, c, d) },
             aiModelFetchState,
@@ -348,7 +352,9 @@ class ReaderViewModel(
             preferFfdnetDenoising = preferFfdnetDenoising,
             engineCategory = q3.a,
             standardEngine = q3.b,
-            deeplApiKey = q3.c,
+            deeplApiKey = q3.c.first,
+            azureApiKey = q3.c.second,
+            azureRegion = q3.c.third,
             aiEngine = q3.d,
             aiApiKey = aiSubPrefs.apiKey,
             aiBaseUrl = aiSubPrefs.baseUrl,
@@ -668,6 +674,10 @@ class ReaderViewModel(
     fun setTranslationStandardEngine(engine: StandardEngine) = translationController.setTranslationStandardEngine(engine)
 
     fun setTranslationDeeplApiKey(key: String) = translationController.setTranslationDeeplApiKey(key)
+
+    fun setTranslationAzureApiKey(key: String) = translationController.setTranslationAzureApiKey(key)
+
+    fun setTranslationAzureRegion(region: String) = translationController.setTranslationAzureRegion(region)
 
     fun setTranslationAiEngine(engine: AiEngine) = translationController.setTranslationAiEngine(engine)
 

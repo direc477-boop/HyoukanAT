@@ -94,7 +94,8 @@ object AiModelFetcher {
 
     private suspend fun fetchGemini(apiKey: String): List<String> {
         val request = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey")
+            .url("https://generativelanguage.googleapis.com/v1beta/models")
+            .header("x-goog-api-key", apiKey)
             .get()
             .build()
 

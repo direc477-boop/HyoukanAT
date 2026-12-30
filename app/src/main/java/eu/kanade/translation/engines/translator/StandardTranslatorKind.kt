@@ -1,8 +1,10 @@
 package eu.kanade.translation.engines.translator
 import eu.kanade.translation.engines.translator.fumeto.FumetoTranslateEngine
+import eu.kanade.translation.engines.translator.providers.AzureTranslator
 import eu.kanade.translation.engines.translator.providers.DeepLTranslator
 import eu.kanade.translation.engines.translator.providers.GoogleTranslator
 import eu.kanade.translation.engines.translator.providers.MLKitTranslator
+import eu.kanade.translation.engines.translator.providers.MicrosoftEdgeTranslator
 import eu.kanade.translation.model.TextRecognizerLanguage
 import eu.kanade.translation.model.TextTranslatorLanguage
 import tachiyomi.core.common.preference.Preference
@@ -17,6 +19,8 @@ import tachiyomi.domain.translation.TranslationPreferences
 enum class StandardTranslatorKind(val label: String) {
     MLKIT("MlKit (On Device)"),
     GOOGLE("Google Translate"),
+    BING_EDGE("Microsoft / Bing (Edge)"),
+    AZURE("Azure Translator"),
     DEEPL("DeepL"),
     FUMETO("FumetoTranslate (On Device)"),
     ;
@@ -38,6 +42,24 @@ enum class StandardTranslatorKind(val label: String) {
             glossaryRaw = pref.translationGlossary().get(),
             autoDetectScript = pref.translationAutoDetectScript().get(),
         )
+        BING_EDGE -> MicrosoftEdgeTranslator(
+            fromLang = fromLang,
+            toLang = toLang,
+            glossaryRaw = pref.translationGlossary().get(),
+            autoDetectScript = pref.translationAutoDetectScript().get(),
+        )
+        AZURE -> {
+            val apiKey = pref.translationAzureApiKey().get()
+            require(apiKey.isNotBlank()) { "Azure Translator API key is required" }
+            AzureTranslator(
+                fromLang = fromLang,
+                toLang = toLang,
+                apiKey = apiKey,
+                region = pref.translationAzureRegion().get(),
+                glossaryRaw = pref.translationGlossary().get(),
+                autoDetectScript = pref.translationAutoDetectScript().get(),
+            )
+        }
         DEEPL -> {
             // Fail fast on a missing key. Under the strict no-fallback policy this surfaces as a
             // FAILED page so the user configures the key instead of silently getting the wrong engine.

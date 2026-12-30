@@ -19,7 +19,10 @@ class SyncPreferences(
     private val preferenceStore: PreferenceStore,
 ) {
     fun clientHost() = preferenceStore.getString("connection_sync_client_host", "https://sync.tachiyomi.org")
-    fun clientAPIKey() = preferenceStore.getString("connection_sync_client_api_key", "")
+    fun clientAPIKey() = migratePrivateString(
+        legacyKey = "connection_sync_client_api_key",
+        privateKey = Preference.privateKey("connection_sync_client_api_key"),
+    )
     fun lastSyncTimestamp() = preferenceStore.getLong(Preference.appStateKey("last_sync_timestamp"), 0L)
 
     fun lastSyncEtag() = preferenceStore.getString("sync_etag", "")
@@ -58,7 +61,10 @@ class SyncPreferences(
     // KMK -->
     fun webDavUrl() = preferenceStore.getString("connection_webdav_url", "")
     fun webDavUsername() = preferenceStore.getString("connection_webdav_username", "")
-    fun webDavPassword() = preferenceStore.getString("connection_webdav_password", "")
+    fun webDavPassword() = migratePrivateString(
+        legacyKey = "connection_webdav_password",
+        privateKey = Preference.privateKey("connection_webdav_password"),
+    )
     fun webDavFolder() = preferenceStore.getString("connection_webdav_folder", "houri")
     // KMK <--
 
@@ -188,4 +194,25 @@ class SyncPreferences(
         true,
     )
     // KMK <--
+
+    /**
+     * One-time transparent migration from a legacy non-private preference key to
+     * its `__PRIVATE_` counterpart so existing credentials are preserved, moved
+     * into Keystore-encrypted storage, and excluded from default backups.
+     */
+    private fun migratePrivateString(
+        legacyKey: String,
+        privateKey: String,
+    ): Preference<String> {
+        val target = preferenceStore.getString(privateKey, "")
+        val legacy = preferenceStore.getString(legacyKey, "")
+        if (legacy.isSet()) {
+            val legacyValue = legacy.get()
+            if (!target.isSet() && legacyValue.isNotEmpty()) {
+                target.set(legacyValue)
+            }
+            legacy.delete()
+        }
+        return target
+    }
 }

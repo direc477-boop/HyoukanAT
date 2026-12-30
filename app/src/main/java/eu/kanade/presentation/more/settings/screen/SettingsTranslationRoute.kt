@@ -370,7 +370,11 @@ data object SettingsTranslationRoute : NavKey, SearchableRoute {
         val selectedEngine by enginePref.collectAsState()
         val apiKeyPref = translationPreferences.translationDeeplApiKey()
         val apiKey by apiKeyPref.collectAsState()
+        val azureApiKeyPref = translationPreferences.translationAzureApiKey()
+        val azureApiKey by azureApiKeyPref.collectAsState()
+        val azureRegionPref = translationPreferences.translationAzureRegion()
         val deeplKeyTitle = stringResource(ATMR.strings.pref_deepl_api_key)
+        val azureKeyTitle = stringResource(ATMR.strings.pref_azure_api_key)
         val keySetLabel = stringResource(ATMR.strings.pref_ai_key_set)
         val keyNotSetLabel = stringResource(ATMR.strings.pref_ai_key_not_set)
 
@@ -384,6 +388,35 @@ data object SettingsTranslationRoute : NavKey, SearchableRoute {
                     }.toImmutableMap(),
                 ),
             )
+            if (selectedEngine == StandardEngine.BING_EDGE) {
+                add(
+                    Preference.PreferenceItem.InfoPreference(
+                        title = stringResource(ATMR.strings.pref_bing_edge_summary),
+                    ),
+                )
+            }
+            if (selectedEngine == StandardEngine.AZURE) {
+                add(
+                    Preference.PreferenceItem.CustomPreference(
+                        title = azureKeyTitle,
+                    ) {
+                        ApiKeyPreferenceWidget(
+                            title = azureKeyTitle,
+                            apiKey = azureApiKey,
+                            keySetLabel = keySetLabel,
+                            keyNotSetLabel = keyNotSetLabel,
+                            onApiKeyChange = { newKey -> azureApiKeyPref.set(newKey) },
+                        )
+                    },
+                )
+                add(
+                    Preference.PreferenceItem.EditTextPreference(
+                        preference = azureRegionPref,
+                        title = stringResource(ATMR.strings.pref_azure_region),
+                        subtitle = stringResource(ATMR.strings.pref_azure_region_summary),
+                    ),
+                )
+            }
             if (selectedEngine == StandardEngine.DEEPL) {
                 add(
                     Preference.PreferenceItem.CustomPreference(

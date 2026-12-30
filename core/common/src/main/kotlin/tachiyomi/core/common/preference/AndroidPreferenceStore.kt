@@ -9,6 +9,7 @@ import dev.zacsweers.metro.SingleIn
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import tachiyomi.core.common.preference.AndroidPreference.BooleanPrimitive
+import tachiyomi.core.common.preference.AndroidPreference.EncryptedStringPrimitive
 import tachiyomi.core.common.preference.AndroidPreference.FloatPrimitive
 import tachiyomi.core.common.preference.AndroidPreference.IntPrimitive
 import tachiyomi.core.common.preference.AndroidPreference.LongPrimitive
@@ -27,7 +28,11 @@ class AndroidPreferenceStore(
     private val keyFlow = sharedPreferences.keyFlow
 
     override fun getString(key: String, defaultValue: String): Preference<String> {
-        return StringPrimitive(sharedPreferences, keyFlow, key, defaultValue)
+        return if (Preference.isPrivate(key)) {
+            EncryptedStringPrimitive(sharedPreferences, keyFlow, key, defaultValue)
+        } else {
+            StringPrimitive(sharedPreferences, keyFlow, key, defaultValue)
+        }
     }
 
     override fun getLong(key: String, defaultValue: Long): Preference<Long> {
@@ -83,7 +88,14 @@ class AndroidPreferenceStore(
     }
 
     override fun getAll(): Map<String, *> {
-        return sharedPreferences.all ?: emptyMap<String, Any>()
+        val all = sharedPreferences.all ?: return emptyMap<String, Any>()
+        return all.mapValues { (key, value) ->
+            if (value is String && Preference.isPrivate(key) && PreferenceCrypto.isEncrypted(value)) {
+                PreferenceCrypto.decrypt(value) ?: ""
+            } else {
+                value
+            }
+        }
     }
 }
 

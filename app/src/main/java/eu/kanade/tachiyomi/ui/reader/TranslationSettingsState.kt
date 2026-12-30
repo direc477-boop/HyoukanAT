@@ -45,6 +45,8 @@ data class TranslationSettingsState(
     val engineCategory: TranslationEngineCategory = TranslationEngineCategory.STANDARD,
     val standardEngine: StandardEngine = StandardEngine.GOOGLE,
     val deeplApiKey: String = "",
+    val azureApiKey: String = "",
+    val azureRegion: String = "",
     val aiEngine: AiEngine = AiEngine.GEMINI,
     val aiApiKey: String = "",
     val aiBaseUrl: String = "",

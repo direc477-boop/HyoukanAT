@@ -304,6 +304,8 @@ internal class EngineLane(
         val fromLang: TextRecognizerLanguage,
         val toLang: TextTranslatorLanguage,
         val deeplApiKeyHash: String = "",
+        val azureApiKeyHash: String = "",
+        val azureRegion: String = "",
         val geminiThinkingMode: tachiyomi.domain.translation.GeminiThinkingMode = tachiyomi.domain.translation.GeminiThinkingMode.DISABLED,
         val glossaryHash: String = "",
         val autoDetectScript: Boolean = true,
@@ -362,6 +364,8 @@ internal class EngineLane(
             fromLang = fromLang,
             toLang = toLang,
             deeplApiKeyHash = ShortHash.hash(prefString { translationPreferences.translationDeeplApiKey().get() }),
+            azureApiKeyHash = ShortHash.hash(prefString { translationPreferences.translationAzureApiKey().get() }),
+            azureRegion = prefString { translationPreferences.translationAzureRegion().get() },
             geminiThinkingMode = prefEnum(tachiyomi.domain.translation.GeminiThinkingMode.DISABLED) {
                 translationPreferences.translationGeminiThinkingMode().get()
             },

@@ -18,8 +18,6 @@ import eu.kanade.translation.model.TextRecognizerLanguage
 import eu.kanade.translation.model.TextTranslatorLanguage
 import eu.kanade.translation.model.TranslationBlock
 import eu.kanade.translation.util.ShortHash
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import logcat.LogPriority
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -29,11 +27,10 @@ import tachiyomi.core.common.util.system.logcat
 import java.util.concurrent.TimeUnit
 
 /**
- * Microsoft / Bing Translator powered by Microsoft Edge's free web token endpoint
- * (`edge.microsoft.com/translate/auth` + `api-edge.cognitive.microsofttranslator.com`).
+ * Microsoft / Bing Translator powered by Microsoft Edge's direct token-free
+ * translation endpoint (`edge.microsoft.com/translate/translatetext`).
  *
- * Requires no API key. Caches the short-lived Edge JWT in memory and automatically
- * refreshes on expiry or HTTP 401.
+ * Requires no API key or auth token round-trip.
  */
 class MicrosoftEdgeTranslator(
     override val fromLang: TextRecognizerLanguage,
@@ -42,14 +39,11 @@ class MicrosoftEdgeTranslator(
     val okHttpClient: OkHttpClient = defaultOkHttpClient,
     private val glossaryRaw: String = "",
     private val autoDetectScript: Boolean = true,
-    private val authUrl: String = MicrosoftTranslatorApi.EDGE_AUTH_URL,
     private val translateBaseUrl: String = MicrosoftTranslatorApi.EDGE_BASE_URL,
 ) : BaseTranslator() {
 
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-        const val TOKEN_REFRESH_MARGIN_MS = 60_000L
-        const val FALLBACK_TOKEN_TTL_MS = 8 * 60_000L
 
         val defaultOkHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
@@ -57,19 +51,6 @@ class MicrosoftEdgeTranslator(
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(60, TimeUnit.SECONDS)
                 .build()
-        }
-
-        val tokenMutex = Mutex()
-
-        @Volatile
-        var cachedToken: String? = null
-
-        @Volatile
-        var cachedTokenExpiresAtMs: Long = 0L
-
-        fun invalidateToken() {
-            cachedToken = null
-            cachedTokenExpiresAtMs = 0L
         }
     }
 
@@ -127,12 +108,12 @@ class MicrosoftEdgeTranslator(
         targetCode: String,
         chunk: List<Pair<TranslationBlock, String>>,
     ) {
-        val url = MicrosoftTranslatorApi.buildTranslateUrl(
+        val url = MicrosoftTranslatorApi.buildEdgeTranslateUrl(
             baseUrl = translateBaseUrl,
             sourceLang = sourceCode,
             targetLang = targetCode,
         )
-        val payload = MicrosoftTranslatorApi.buildBatchJson(chunk.map { it.second })
+        val payload = MicrosoftTranslatorApi.buildEdgeBatchJson(chunk.map { it.second })
 
         val metadata = ProviderRequestMetadata(
             key = ProviderRequestKey(backend = "bing_edge"),
@@ -147,7 +128,7 @@ class MicrosoftEdgeTranslator(
             envelopePageKeys = setOf(pageKey),
         ) {
             requestGovernor.executeValue(metadata) {
-                executeWithTokenRefresh(url, payload)
+                postTranslate(url, payload)
             }
         }
 
@@ -199,13 +180,19 @@ class MicrosoftEdgeTranslator(
         }
     }
 
-    private suspend fun executeWithTokenRefresh(url: String, payload: String): RawEdgeResponse {
-        var token = getOrFetchToken(forceRefresh = false)
-        var raw = postTranslate(url, payload, token)
-        if (raw.code == 401) {
-            invalidateToken()
-            token = getOrFetchToken(forceRefresh = true)
-            raw = postTranslate(url, payload, token)
+    private suspend fun postTranslate(url: String, payload: String): RawEdgeResponse {
+        val request = Request.Builder()
+            .url(url)
+            .header("Content-Type", "application/json; charset=UTF-8")
+            .header("User-Agent", MicrosoftTranslatorApi.EDGE_USER_AGENT)
+            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val raw = okHttpClient.newCall(request).await().use { response ->
+            RawEdgeResponse(
+                code = response.code,
+                retryAfter = response.header("Retry-After"),
+                body = response.body?.string().orEmpty(),
+            )
         }
         if (raw.code !in 200..299) {
             throw ProviderFailureException(
@@ -218,66 +205,6 @@ class MicrosoftEdgeTranslator(
             )
         }
         return raw
-    }
-
-    private suspend fun postTranslate(url: String, payload: String, token: String): RawEdgeResponse {
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer $token")
-            .header("Content-Type", "application/json; charset=UTF-8")
-            .header("User-Agent", MicrosoftTranslatorApi.EDGE_USER_AGENT)
-            .post(payload.toRequestBody(JSON_MEDIA_TYPE))
-            .build()
-        return okHttpClient.newCall(request).await().use { response ->
-            RawEdgeResponse(
-                code = response.code,
-                retryAfter = response.header("Retry-After"),
-                body = response.body?.string().orEmpty(),
-            )
-        }
-    }
-
-    private suspend fun getOrFetchToken(forceRefresh: Boolean): String {
-        val now = System.currentTimeMillis()
-        if (!forceRefresh) {
-            val existing = cachedToken
-            if (!existing.isNullOrBlank() && now + TOKEN_REFRESH_MARGIN_MS < cachedTokenExpiresAtMs) {
-                return existing
-            }
-        }
-        return tokenMutex.withLock {
-            val nowLocked = System.currentTimeMillis()
-            if (!forceRefresh) {
-                val existing = cachedToken
-                if (!existing.isNullOrBlank() && nowLocked + TOKEN_REFRESH_MARGIN_MS < cachedTokenExpiresAtMs) {
-                    return@withLock existing
-                }
-            }
-            val request = Request.Builder()
-                .url(authUrl)
-                .header("User-Agent", MicrosoftTranslatorApi.EDGE_USER_AGENT)
-                .get()
-                .build()
-            val tokenBody = okHttpClient.newCall(request).await().use { response ->
-                val body = response.body?.string().orEmpty().trim()
-                if (response.code !in 200..299 || body.isBlank()) {
-                    throw ProviderFailureException(
-                        classifyHttpFailure(
-                            backend = "bing_edge_auth",
-                            statusCode = response.code,
-                            retryAfterHeader = response.header("Retry-After"),
-                            safeSummary = "Microsoft Edge auth token HTTP ${response.code}",
-                        ),
-                    )
-                }
-                body
-            }
-            val expiry = MicrosoftTranslatorApi.parseJwtExpiryMillis(tokenBody)
-                ?: (System.currentTimeMillis() + FALLBACK_TOKEN_TTL_MS)
-            cachedToken = tokenBody
-            cachedTokenExpiresAtMs = expiry
-            tokenBody
-        }
     }
 
     override fun close() {

@@ -32,11 +32,17 @@ class MicrosoftTranslatorApiTest {
             targetLang = "es",
         ) shouldBe "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to=es&from=ja"
 
-        MicrosoftTranslatorApi.buildTranslateUrl(
-            baseUrl = MicrosoftTranslatorApi.EDGE_BASE_URL,
+        MicrosoftTranslatorApi.buildEdgeTranslateUrl(
+            sourceLang = "ja",
+            targetLang = "es",
+        ) shouldBe "https://edge.microsoft.com/translate/translatetext?to=es&isEnterpriseClient=false&from=ja"
+
+        MicrosoftTranslatorApi.buildEdgeTranslateUrl(
             sourceLang = null,
             targetLang = "zh-Hans",
-        ) shouldBe "https://api-edge.cognitive.microsofttranslator.com/translate?api-version=3.0&to=zh-Hans"
+        ) shouldBe "https://edge.microsoft.com/translate/translatetext?to=zh-Hans&isEnterpriseClient=false"
+
+        MicrosoftTranslatorApi.buildEdgeBatchJson(listOf("Hola", "Mundo")) shouldBe """["Hola","Mundo"]"""
     }
 
     @Test

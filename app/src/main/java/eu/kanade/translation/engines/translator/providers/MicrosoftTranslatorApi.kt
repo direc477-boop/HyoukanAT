@@ -3,6 +3,7 @@ package eu.kanade.translation.engines.translator.providers
 import eu.kanade.translation.model.TextTranslatorLanguage
 import eu.kanade.translation.model.TranslationBlock
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.contentOrNull
@@ -21,8 +22,7 @@ import java.util.Base64
  */
 internal object MicrosoftTranslatorApi {
     const val AZURE_BASE_URL = "https://api.cognitive.microsofttranslator.com/translate"
-    const val EDGE_BASE_URL = "https://api-edge.cognitive.microsofttranslator.com/translate"
-    const val EDGE_AUTH_URL = "https://edge.microsoft.com/translate/auth"
+    const val EDGE_BASE_URL = "https://edge.microsoft.com/translate/translatetext"
     const val EDGE_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
 
@@ -73,9 +73,34 @@ internal object MicrosoftTranslatorApi {
         return sb.toString()
     }
 
+    fun buildEdgeTranslateUrl(
+        baseUrl: String = EDGE_BASE_URL,
+        sourceLang: String?,
+        targetLang: String,
+    ): String {
+        val encodedTo = URLEncoder.encode(targetLang, "UTF-8")
+        val sb = StringBuilder(baseUrl)
+            .append("?to=")
+            .append(encodedTo)
+            .append("&isEnterpriseClient=false")
+        if (!sourceLang.isNullOrBlank()) {
+            sb.append("&from=").append(URLEncoder.encode(sourceLang, "UTF-8"))
+        }
+        return sb.toString()
+    }
+
     fun buildBatchJson(texts: List<String>): String = buildJsonArray {
         for (text in texts) {
             addJsonObject { put("Text", text) }
+        }
+    }.toString()
+
+    /**
+     * Direct Edge `translatetext` payload: plain JSON array of strings (`["text1", "text2"]`).
+     */
+    fun buildEdgeBatchJson(texts: List<String>): String = buildJsonArray {
+        for (text in texts) {
+            add(text)
         }
     }.toString()
 

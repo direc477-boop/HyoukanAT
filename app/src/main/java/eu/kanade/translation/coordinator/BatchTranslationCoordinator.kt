@@ -29,14 +29,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -93,9 +91,6 @@ internal class BatchTranslationCoordinator(
         // On timeout the file delete proceeds and the defunct-store guard
         // (ChapterTranslationStore.markDefunct) neutralizes any late write.
         const val BATCH_JOIN_TIMEOUT_MS = 2_000L
-
-        // Retry the chapter claim while the previous job finishes unwinding.
-        const val IN_FLIGHT_CLAIM_RETRY_MS = 100L
     }
 
     private val _queueState = MutableStateFlow<List<Translation>>(emptyList())
@@ -329,12 +324,11 @@ internal class BatchTranslationCoordinator(
     // idle translator and launch duplicate work for the queue head.
     private val translatorLaunchLock = Any()
 
-    // Keep a claim while a chapter job is running or unwinding native work
-    // after cancellation. New admissions wait for that claim to release rather
-    // than starting a second run that would advance the store generation and
-    // fence the first run.
-    private val inFlightChapterIds: MutableSet<Long> = ConcurrentHashMap.newKeySet()
-    private val inFlightClaimReleasedSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    // Keep a job-bound claim while a chapter job is running or unwinding native
+    // work after cancellation. New admissions await the previous job's actual
+    // completion rather than breaking the claim on a short timer and starting a
+    // second overlapping run.
+    private val inFlightChapterJobs = ConcurrentHashMap<Long, Job>()
 
     fun start(): Boolean {
         if (queueState.value.isEmpty()) {
@@ -502,21 +496,23 @@ internal class BatchTranslationCoordinator(
 
     private fun CoroutineScope.launchTranslationJob(translation: Translation) = launchIO {
         val chapterId = translation.chapter.id
+        val currentJob = checkNotNull(coroutineContext[Job])
         var claimed = false
         try {
             if (chapterId != null) {
                 // Admit one live schedule per chapter; releases on coroutine unwind.
-                var retries = 0
-                while (!inFlightChapterIds.add(chapterId)) {
-                    val waitResult = withTimeoutOrNull(IN_FLIGHT_CLAIM_RETRY_MS) {
-                        inFlightClaimReleasedSignal.first()
+                while (true) {
+                    val existing = inFlightChapterJobs.putIfAbsent(chapterId, currentJob)
+                    if (existing == null) {
+                        claimed = true
+                        break
                     }
-                    if (waitResult == null && ++retries >= 3) {
-                        logcat(LogPriority.WARN) { "Breaking stale inFlightChapterId claim for chapter $chapterId" }
-                        inFlightChapterIds.remove(chapterId)
+                    if (existing.isCompleted) {
+                        inFlightChapterJobs.remove(chapterId, existing)
+                        continue
                     }
+                    existing.join()
                 }
-                claimed = true
             }
             val reconciliation = translateChapterInternal(translation)
             if (translation.status == Translation.State.TRANSLATED ||
@@ -547,9 +543,8 @@ internal class BatchTranslationCoordinator(
         } finally {
             // Release the claim only after the batch coroutine fully unwinds,
             // so another admission cannot overlap its remaining work.
-            if (claimed) {
-                inFlightChapterIds.remove(chapterId)
-                inFlightClaimReleasedSignal.tryEmit(Unit)
+            if (claimed && chapterId != null) {
+                inFlightChapterJobs.remove(chapterId, currentJob)
             }
         }
     }
@@ -560,7 +555,7 @@ internal class BatchTranslationCoordinator(
     }
 
     internal fun isChapterTranslationInFlight(chapterId: Long?): Boolean =
-        chapterId != null && inFlightChapterIds.contains(chapterId)
+        chapterId != null && inFlightChapterJobs[chapterId]?.isCompleted == false
 
     /**
      * Cancels the batch translator job AND waits for it to unwind, bounded by

@@ -43,8 +43,11 @@ object DetectionFusion {
         }
 
         val panelBoxes = panels.mapNotNull { p ->
-            if (p.size < 4) null
-            else clampBox(intArrayOf(p[0].toInt(), p[1].toInt(), p[2].toInt(), p[3].toInt()), imgWidth, imgHeight)
+            if (p.size < 4) {
+                null
+            } else {
+                clampBox(intArrayOf(p[0].toInt(), p[1].toInt(), p[2].toInt(), p[3].toInt()), imgWidth, imgHeight)
+            }
         }
 
         val existingBubbles = rtDetrDetections.filter { it.label == 0 }.toMutableList()

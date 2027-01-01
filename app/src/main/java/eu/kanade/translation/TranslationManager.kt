@@ -229,25 +229,29 @@ class TranslationManager private constructor(
     private fun currentColorizationModel(): ColorizationModel =
         translationPreferences.translationColorizationModel().get()
 
-    private fun buildColorizationEngine(model: ColorizationModel): PageColorizationEngine = when (model) {
-        ColorizationModel.MANGA_COLORIZATION_V2_LITERT_INT8 -> LiteRtMangaColorizationEngine(context, translationPreferences)
-        ColorizationModel.MANGA_COLORIZATION_V2_LITERT_GPU_FP16 -> FallbackColorizationEngine(
-            primaryName = "MCV2-LiteRT-GPU-FP16",
-            primary = LiteRtMangaColorizationEngine.createGpuFp16(context, translationPreferences),
-            fallbackName = "MCV2-LiteRT-CPU-HQ",
-            fallback = LiteRtMangaColorizationEngine(context, translationPreferences),
-        )
-        ColorizationModel.MANGA_COLORIZATION_V2_NPU_W8A8 -> FallbackColorizationEngine(
-            primaryName = "MCV2-NPU-W8A16",
-            primary = NpuMangaColorizationEngine(context, translationPreferences),
-            fallbackName = "MCV2-LiteRT-GPU-FP16",
-            fallback = FallbackColorizationEngine(
+    private fun buildColorizationEngine(model: ColorizationModel): PageColorizationEngine {
+        val sharedFfdnet = eu.kanade.translation.engines.coloring.FfdnetDenoiserEngine(context)
+        return when (model) {
+            ColorizationModel.MANGA_COLORIZATION_V2_LITERT_INT8 ->
+                LiteRtMangaColorizationEngine(context, translationPreferences, ffdnetEngine = sharedFfdnet)
+            ColorizationModel.MANGA_COLORIZATION_V2_LITERT_GPU_FP16 -> FallbackColorizationEngine(
                 primaryName = "MCV2-LiteRT-GPU-FP16",
-                primary = LiteRtMangaColorizationEngine.createGpuFp16(context, translationPreferences),
+                primary = LiteRtMangaColorizationEngine.createGpuFp16(context, translationPreferences, sharedFfdnet),
                 fallbackName = "MCV2-LiteRT-CPU-HQ",
-                fallback = LiteRtMangaColorizationEngine(context, translationPreferences),
-            ),
-        )
+                fallback = LiteRtMangaColorizationEngine(context, translationPreferences, ffdnetEngine = sharedFfdnet),
+            )
+            ColorizationModel.MANGA_COLORIZATION_V2_NPU_W8A8 -> FallbackColorizationEngine(
+                primaryName = "MCV2-NPU-W8A16",
+                primary = NpuMangaColorizationEngine(context, translationPreferences, ffdnetEngine = sharedFfdnet),
+                fallbackName = "MCV2-LiteRT-GPU-FP16",
+                fallback = FallbackColorizationEngine(
+                    primaryName = "MCV2-LiteRT-GPU-FP16",
+                    primary = LiteRtMangaColorizationEngine.createGpuFp16(context, translationPreferences, sharedFfdnet),
+                    fallbackName = "MCV2-LiteRT-CPU-HQ",
+                    fallback = LiteRtMangaColorizationEngine(context, translationPreferences, ffdnetEngine = sharedFfdnet),
+                ),
+            )
+        }
     }
 
     private fun swapColorizationEngine(model: ColorizationModel) {
@@ -299,7 +303,7 @@ class TranslationManager private constructor(
     internal val batchCoordinator: BatchTranslationCoordinator
         get() = testConstruction?.batchCoordinator ?: coordinatorRuntime.batchCoordinator
 
-    /**
+    /*
      * Reader, batch, and download-rekey store binding share a chapter admission
      * gate. A re-key holds it through its guarded file transaction so a new
      * reader cannot bind a live online store between the ownership check and

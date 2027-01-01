@@ -30,6 +30,7 @@ import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.translation.NeuralInpaintModel
 import tachiyomi.domain.translation.OcrModel
 import tachiyomi.domain.translation.TranslationPreferences
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -142,8 +143,7 @@ internal class EngineLane(
     private val translatorUseCount = AtomicInteger(0)
 
     /** Signalled (event-driven, no polling) whenever the count drops back to zero. */
-    @Volatile
-    private var translatorUseDrained: CompletableDeferred<Unit>? = null
+    private val drainWaiters = CopyOnWriteArrayList<CompletableDeferred<Unit>>()
 
     internal fun beginTranslatorUse() {
         translatorUseCount.incrementAndGet()
@@ -151,7 +151,8 @@ internal class EngineLane(
 
     internal fun endTranslatorUse() {
         if (translatorUseCount.decrementAndGet() == 0) {
-            translatorUseDrained?.complete(Unit)
+            drainWaiters.forEach { it.complete(Unit) }
+            drainWaiters.clear()
         }
     }
 
@@ -477,7 +478,6 @@ internal class EngineLane(
         // A stop invalidates cached engines immediately, but actual teardown may
         // only happen while no admitted native call is alive. If the lane is
         // occupied, the next admitted call rebuilds after the real native exit.
-        inFlightPageKeys.clear()
         enginesClosed = true
         engineEpoch.incrementAndGet()
         // Snapshot the engine references at close time and close those objects —
@@ -489,9 +489,9 @@ internal class EngineLane(
         val drained = CompletableDeferred<Unit>()
         // Publish waiter BEFORE checking count so an in-flight endTranslatorUse()
         // dropping to 0 cannot slip past without signalling.
-        translatorUseDrained = drained
+        drainWaiters.add(drained)
         if (translatorUseCount.get() == 0 || drainGraceMs <= 0L) {
-            if (translatorUseDrained === drained) translatorUseDrained = null
+            drainWaiters.remove(drained)
             // Fast path (idle lane, today's behavior) or a zero/expired-by-config
             // grace: close synchronously.
             closeEnginesNow(recognitionToClose, translatorToClose, onClosed)
@@ -499,7 +499,7 @@ internal class EngineLane(
         }
         val scope = drainScope
         if (scope == null) {
-            if (translatorUseDrained === drained) translatorUseDrained = null
+            drainWaiters.remove(drained)
             closeEnginesNow(recognitionToClose, translatorToClose, onClosed)
             return
         }
@@ -517,7 +517,7 @@ internal class EngineLane(
                         "engines under the in-flight borrow (the epoch guard retries the racing page)"
                 }
             } finally {
-                if (translatorUseDrained === drained) translatorUseDrained = null
+                drainWaiters.remove(drained)
             }
             if (drainedInTime) {
                 logcat(LogPriority.INFO) {
@@ -535,6 +535,7 @@ internal class EngineLane(
         onClosed: (() -> Unit)? = null,
     ) {
         val closedNow = nativeRunQuarantine.tryRunExclusive {
+            inFlightPageKeys.clear()
             try {
                 recognitionToClose.close()
             } catch (_: Exception) {}
@@ -553,6 +554,7 @@ internal class EngineLane(
             }
             scope.launch {
                 nativeRunQuarantine.runExclusive {
+                    inFlightPageKeys.clear()
                     try {
                         recognitionToClose.close()
                     } catch (_: Exception) {}

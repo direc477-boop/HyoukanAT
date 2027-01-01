@@ -156,7 +156,7 @@ class Full40PageAllModelsAuditTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val outDir = File("/sdcard/Download/houri_40p_all_models").apply {
             if (exists()) deleteRecursively()
-            assertTrue("Failed to create ${absolutePath}", mkdirs())
+            assertTrue("Failed to create $absolutePath", mkdirs())
         }
 
         val args = InstrumentationRegistry.getArguments()
@@ -688,88 +688,88 @@ class Full40PageAllModelsAuditTest {
             val p5Start = System.currentTimeMillis()
             Log.i(TAG, "=== PHASE 5: Colorization (ONNX INT8, NPU W8A8, LiteRT HQ) ===")
 
-        // 5A: PageColorDetector + ONNX INT8 (save lossless PNGs for 8 sample pages as PSNR ref)
-        val tmpRefDir = File(outDir, "tmp_onnx_ref").apply { mkdirs() }
-        run {
-            val onnxColor = LiteRtMangaColorizationEngine(context, mode = LiteRtMangaColorizationEngine.Mode.GPU_FP16)
-            val tInit = System.nanoTime()
-            val avail = onnxColor.isAvailable()
-            val initMs = (System.nanoTime() - tInit) / 1_000_000.0
-            engineMeta["color_onnx_int8"] = JSONObject()
-                .put("available", avail)
-                .put("initMs", round1(initMs))
-                .put("stamp", onnxColor.currentStamp() ?: JSONObject.NULL)
-            try {
-                for (m in metrics) {
-                    val bmp = decodeJobBitmap(m.job) ?: continue
-                    val res = ColorPageResult()
-                    var outBmp: Bitmap? = null
-                    try {
-                        val det = PageColorDetector.analyze(bmp)
-                        m.colorDetectorAlreadyColored = det.isAlreadyColored
-                        m.colorDetectorColorfulRatio = det.colorfulRatio.toDouble()
-                        m.colorDetectorOccupiedBins = det.occupiedHueBins
-                        m.colorDetectorHueStdDeg = det.circularHueStdDeg.toDouble()
-                        if (avail) {
-                            val t0 = System.nanoTime()
-                            outBmp = onnxColor.colorize(bmp, m.job.pageNumber.toLong())
-                            res.ms = (System.nanoTime() - t0) / 1_000_000.0
-                            res.stamp = onnxColor.currentStamp() ?: ""
-                            res.pssMb = currentPssMb()
-                            if (m.job.tag in sampleTags) {
-                                saveJpeg(outBmp, File(outDir, "${m.job.tag}_color_onnx.jpg"), quality = 90)
-                                FileOutputStream(File(tmpRefDir, "${m.job.tag}.png")).use { out ->
-                                    outBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            // 5A: PageColorDetector + ONNX INT8 (save lossless PNGs for 8 sample pages as PSNR ref)
+            val tmpRefDir = File(outDir, "tmp_onnx_ref").apply { mkdirs() }
+            run {
+                val onnxColor = LiteRtMangaColorizationEngine(context, mode = LiteRtMangaColorizationEngine.Mode.GPU_FP16)
+                val tInit = System.nanoTime()
+                val avail = onnxColor.isAvailable()
+                val initMs = (System.nanoTime() - tInit) / 1_000_000.0
+                engineMeta["color_onnx_int8"] = JSONObject()
+                    .put("available", avail)
+                    .put("initMs", round1(initMs))
+                    .put("stamp", onnxColor.currentStamp() ?: JSONObject.NULL)
+                try {
+                    for (m in metrics) {
+                        val bmp = decodeJobBitmap(m.job) ?: continue
+                        val res = ColorPageResult()
+                        var outBmp: Bitmap? = null
+                        try {
+                            val det = PageColorDetector.analyze(bmp)
+                            m.colorDetectorAlreadyColored = det.isAlreadyColored
+                            m.colorDetectorColorfulRatio = det.colorfulRatio.toDouble()
+                            m.colorDetectorOccupiedBins = det.occupiedHueBins
+                            m.colorDetectorHueStdDeg = det.circularHueStdDeg.toDouble()
+                            if (avail) {
+                                val t0 = System.nanoTime()
+                                outBmp = onnxColor.colorize(bmp, m.job.pageNumber.toLong())
+                                res.ms = (System.nanoTime() - t0) / 1_000_000.0
+                                res.stamp = onnxColor.currentStamp() ?: ""
+                                res.pssMb = currentPssMb()
+                                if (m.job.tag in sampleTags) {
+                                    saveJpeg(outBmp, File(outDir, "${m.job.tag}_color_onnx.jpg"), quality = 90)
+                                    FileOutputStream(File(tmpRefDir, "${m.job.tag}.png")).use { out ->
+                                        outBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                    }
                                 }
+                            } else {
+                                res.error = "Unavailable"
                             }
-                        } else {
-                            res.error = "Unavailable"
+                        } catch (t: Throwable) {
+                            res.error = "${t::class.java.simpleName}: ${t.message}"
+                        } finally {
+                            outBmp?.recycle()
+                            bmp.recycle()
                         }
-                    } catch (t: Throwable) {
-                        res.error = "${t::class.java.simpleName}: ${t.message}"
-                    } finally {
-                        outBmp?.recycle()
-                        bmp.recycle()
+                        m.colorization["color_onnx_int8"] = res
                     }
-                    m.colorization["color_onnx_int8"] = res
+                } finally {
+                    onnxColor.close()
                 }
-            } finally {
-                onnxColor.close()
+                releaseBetweenPhases()
             }
-            releaseBetweenPhases()
-        }
 
-        // 5B: NPU W8A8
-        runColorEngine("color_npu_w8a8", metrics, sampleTags, outDir, tmpRefDir, engineMeta) {
-            NpuMangaColorizationEngine(context).let { eng ->
-                val tInit = System.nanoTime()
-                val avail = eng.isAvailable()
-                val initMs = (System.nanoTime() - tInit) / 1_000_000.0
-                val err = eng.initializationError()
-                val stamp = eng.currentStamp()
-                Triple(avail, initMs, err) to Triple(
-                    { bmp: Bitmap, seed: Long -> eng.colorize(bmp, seed) },
-                    { eng.currentStamp() ?: stamp ?: "" },
-                    { eng.close() },
-                )
+            // 5B: NPU W8A8
+            runColorEngine("color_npu_w8a8", metrics, sampleTags, outDir, tmpRefDir, engineMeta) {
+                NpuMangaColorizationEngine(context).let { eng ->
+                    val tInit = System.nanoTime()
+                    val avail = eng.isAvailable()
+                    val initMs = (System.nanoTime() - tInit) / 1_000_000.0
+                    val err = eng.initializationError()
+                    val stamp = eng.currentStamp()
+                    Triple(avail, initMs, err) to Triple(
+                        { bmp: Bitmap, seed: Long -> eng.colorize(bmp, seed) },
+                        { eng.currentStamp() ?: stamp ?: "" },
+                        { eng.close() },
+                    )
+                }
             }
-        }
 
-        // 5C: LiteRT HQ
-        runColorEngine("color_litert_hq", metrics, sampleTags, outDir, tmpRefDir, engineMeta) {
-            LiteRtMangaColorizationEngine(context).let { eng ->
-                val tInit = System.nanoTime()
-                val avail = eng.isAvailable()
-                val initMs = (System.nanoTime() - tInit) / 1_000_000.0
-                val err = eng.initializationError()
-                val stamp = eng.currentStamp()
-                Triple(avail, initMs, err) to Triple(
-                    { bmp: Bitmap, seed: Long -> eng.colorize(bmp, seed) },
-                    { eng.currentStamp() ?: stamp ?: "" },
-                    { eng.close() },
-                )
+            // 5C: LiteRT HQ
+            runColorEngine("color_litert_hq", metrics, sampleTags, outDir, tmpRefDir, engineMeta) {
+                LiteRtMangaColorizationEngine(context).let { eng ->
+                    val tInit = System.nanoTime()
+                    val avail = eng.isAvailable()
+                    val initMs = (System.nanoTime() - tInit) / 1_000_000.0
+                    val err = eng.initializationError()
+                    val stamp = eng.currentStamp()
+                    Triple(avail, initMs, err) to Triple(
+                        { bmp: Bitmap, seed: Long -> eng.colorize(bmp, seed) },
+                        { eng.currentStamp() ?: stamp ?: "" },
+                        { eng.close() },
+                    )
+                }
             }
-        }
 
             tmpRefDir.deleteRecursively()
             phaseMs["phase5_colorization"] = System.currentTimeMillis() - p5Start
@@ -1083,11 +1083,14 @@ class Full40PageAllModelsAuditTest {
                     .put("ocr", ocrObj)
                     .put("translations", transObj)
                     .put("inpainting", inpaintObj)
-                    .put("colorDetector", JSONObject()
-                        .put("alreadyColored", m.colorDetectorAlreadyColored)
-                        .put("colorfulRatio", round2(m.colorDetectorColorfulRatio))
-                        .put("occupiedBins", m.colorDetectorOccupiedBins)
-                        .put("hueStdDeg", round1(m.colorDetectorHueStdDeg)))
+                    .put(
+                        "colorDetector",
+                        JSONObject()
+                            .put("alreadyColored", m.colorDetectorAlreadyColored)
+                            .put("colorfulRatio", round2(m.colorDetectorColorfulRatio))
+                            .put("occupiedBins", m.colorDetectorOccupiedBins)
+                            .put("hueStdDeg", round1(m.colorDetectorHueStdDeg)),
+                    )
                     .put("colorization", colorObj)
                     .put("renderMs", m.renderMs),
             )

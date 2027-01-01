@@ -138,9 +138,11 @@ internal object PageColorDetector {
             nonPaperColorfulRatio >= SPARSE_ILLUSTRATION_MIN_COLORFUL_RATIO &&
             occupiedBins >= SPARSE_ILLUSTRATION_MIN_HUE_BINS &&
             circularStdDeg >= SPARSE_ILLUSTRATION_MIN_HUE_STD_DEG
-        val isColored = (colorfulRatio >= MIN_COLORFUL_RATIO &&
-            occupiedBins >= MIN_OCCUPIED_HUE_BINS &&
-            circularStdDeg >= MIN_CIRCULAR_HUE_STD_DEG) || hasSpotColorAccent || hasColoredSpriteOnWhitePaper
+        val isColored = (
+            colorfulRatio >= MIN_COLORFUL_RATIO &&
+                occupiedBins >= MIN_OCCUPIED_HUE_BINS &&
+                circularStdDeg >= MIN_CIRCULAR_HUE_STD_DEG
+            ) || hasSpotColorAccent || hasColoredSpriteOnWhitePaper
 
         return Result(
             isAlreadyColored = isColored,
@@ -226,9 +228,11 @@ internal object PageColorDetector {
             nonPaperColorfulRatio >= SPARSE_ILLUSTRATION_MIN_COLORFUL_RATIO &&
             occupiedBins >= SPARSE_ILLUSTRATION_MIN_HUE_BINS &&
             circularStdDeg >= SPARSE_ILLUSTRATION_MIN_HUE_STD_DEG
-        val isColored = (colorfulRatio >= MIN_COLORFUL_RATIO &&
-            occupiedBins >= MIN_OCCUPIED_HUE_BINS &&
-            circularStdDeg >= MIN_CIRCULAR_HUE_STD_DEG) || hasSpotColorAccent || hasColoredSpriteOnWhitePaper
+        val isColored = (
+            colorfulRatio >= MIN_COLORFUL_RATIO &&
+                occupiedBins >= MIN_OCCUPIED_HUE_BINS &&
+                circularStdDeg >= MIN_CIRCULAR_HUE_STD_DEG
+            ) || hasSpotColorAccent || hasColoredSpriteOnWhitePaper
 
         return Result(
             isAlreadyColored = isColored,

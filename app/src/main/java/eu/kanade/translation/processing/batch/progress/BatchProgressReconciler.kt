@@ -103,8 +103,7 @@ object BatchProgressReconciler {
      * [activeGeneration] is accepted for signature parity with [reconcile]
      * and is deliberately unused: a COMPLETED run is generation-agnostic
      * for this live progress snapshot.
-     */
-    /**
+     *
      * [includeColoringFailures] is set for COLORIZE-ONLY runs: a page whose
      * durable coloring failed is a flagged page needing attention (chapter
      * READY_WITH_WARNINGS), not silent done work — the run deliberately

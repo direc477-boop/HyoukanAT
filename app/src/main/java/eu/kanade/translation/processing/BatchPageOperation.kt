@@ -574,13 +574,11 @@ internal class BatchPageOperation(
                             throw cancelled
                         } catch (t: Throwable) {
                             if (t is VirtualMachineError || t is ThreadDeath) throw t
-                            if (translatedPage.coloredBitmap != null) {
-                                translatedPage.coloringStatus = StageStatus.FAILED
-                                translatedPage.coloringError = t.message ?: "Upscaling failed"
-                            } else {
-                                translatedPage.translationStatus = StageStatus.FAILED
-                                translatedPage.translationError = t.message ?: "Upscaling failed"
+                            translatedPage.upscalingStatus = StageStatus.FAILED
+                            logcat(LogPriority.WARN, t) {
+                                "BatchTranslationCoordinator: upscaling failed for $pageKey; preserving translated/colored output"
                             }
+                            processor.persistFallbackColoredImageIfNeeded(pageKey, translatedPage, companionDir)
                         }
                     }
 
@@ -948,6 +946,17 @@ internal class BatchPageOperation(
                 } finally {
                     runCatching { coloringEngine.close() }
                 }
+            } else if (!hasUpscaler) {
+                for (pageKey in remainingKeys) {
+                    val pendingPage = translatedPages[pageKey] ?: textlessPendingPostProcess[pageKey]?.first ?: continue
+                    try {
+                        store.updatePageFromCurrentSnapshot(pageKey, "batch:commit") { pendingPage }
+                    } finally {
+                        processor.releasePageBitmaps(pendingPage)
+                    }
+                    completedCount++
+                    publish(progress, Progress(chapterKey, completedCount, totalCount, "COLORING"), onProgress)
+                }
             }
         }
 
@@ -971,13 +980,11 @@ internal class BatchPageOperation(
                                 throw cancelled
                             } catch (t: Throwable) {
                                 if (t is VirtualMachineError || t is ThreadDeath) throw t
-                                if (translatedPage.coloredBitmap != null) {
-                                    translatedPage.coloringStatus = StageStatus.FAILED
-                                    translatedPage.coloringError = t.message ?: "Upscaling failed"
-                                } else {
-                                    translatedPage.translationStatus = StageStatus.FAILED
-                                    translatedPage.translationError = t.message ?: "Upscaling failed"
+                                translatedPage.upscalingStatus = StageStatus.FAILED
+                                logcat(LogPriority.WARN, t) {
+                                    "BatchStagedLowRam: upscaling failed for $pageKey; preserving translated/colored output"
                                 }
+                                processor.persistFallbackColoredImageIfNeeded(pageKey, translatedPage, companionDir)
                             }
                             try {
                                 processor.handOffColoredBitmapForDisplay(translatedPage)
@@ -1024,6 +1031,18 @@ internal class BatchPageOperation(
                     }
                 } finally {
                     runCatching { upscaler.close() }
+                }
+            } else {
+                for (pageKey in remainingKeys) {
+                    val pendingPage = translatedPages[pageKey] ?: textlessPendingPostProcess[pageKey]?.first ?: continue
+                    try {
+                        processor.handOffColoredBitmapForDisplay(pendingPage)
+                        store.updatePageFromCurrentSnapshot(pageKey, "batch:commit") { pendingPage }
+                    } finally {
+                        processor.releasePageBitmaps(pendingPage)
+                    }
+                    completedCount++
+                    publish(progress, Progress(chapterKey, completedCount, totalCount, "UPSCALING"), onProgress)
                 }
             }
         }

@@ -16,7 +16,13 @@ class PaddleWebtoonAndUniformFillTest {
         bbox = intArrayOf(x1, y1, x2, y2),
         score = 0.9f,
         label = label,
-        className = if (label == 0) "bubble" else if (label == 1) "text_bubble" else "text_free",
+        className = if (label == 0) {
+            "bubble"
+        } else if (label == 1) {
+            "text_bubble"
+        } else {
+            "text_free"
+        },
     )
 
     @Test

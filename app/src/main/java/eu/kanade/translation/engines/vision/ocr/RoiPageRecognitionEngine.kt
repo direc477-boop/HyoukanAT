@@ -989,8 +989,10 @@ class RoiPageRecognitionEngine(
                         emptyMlKitIndices.forEachIndexed { localIdx, origIdx ->
                             val candidate = fallbackResults.getOrNull(localIdx)?.text.orEmpty().trim()
                             if (candidate.isNotBlank() &&
-                                (OcrTextFilter.isUsable(candidate, language) ||
-                                    OcrTextFilter.isUsable(candidate, TextRecognizerLanguage.JAPANESE))
+                                (
+                                    OcrTextFilter.isUsable(candidate, language) ||
+                                        OcrTextFilter.isUsable(candidate, TextRecognizerLanguage.JAPANESE)
+                                    )
                             ) {
                                 rawTextsByIndex[origIdx] = candidate
                                 recovered++
@@ -1181,7 +1183,7 @@ class RoiPageRecognitionEngine(
             openRecognitionSpan = null
             throw t
         } finally {
-            if (closed && initialized) {
+            if (closed && hasOpenNativeSessions()) {
                 if (nativeGuard.tryLock()) {
                     try {
                         freeNativeSessions()
@@ -1382,7 +1384,7 @@ class RoiPageRecognitionEngine(
             inpaintSpan.end(TranslationTraceOutcome.FAILURE, error = t)
             throw t
         } finally {
-            if (closed && initialized) {
+            if (closed && hasOpenNativeSessions()) {
                 if (nativeGuard.tryLock()) {
                     try {
                         freeNativeSessions()
@@ -1650,6 +1652,18 @@ class RoiPageRecognitionEngine(
             bubbleIndex = block.bubbleIndex,
         )
     }
+
+    private fun hasOpenNativeSessions(): Boolean =
+        initialized ||
+            detector != null ||
+            roiOcrEngine != null ||
+            paddleDet != null ||
+            hybridPaddleEngine != null ||
+            hybridPaddleDet != null ||
+            inpainting != null ||
+            litertInpainting != null ||
+            panelDetector != null ||
+            bubbleSegmenter != null
 
     private fun freeNativeSessions() {
         try {

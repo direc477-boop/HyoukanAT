@@ -306,7 +306,7 @@ object StageStatus {
      * blocks translated) and FAILED (none translated). A PARTIAL page is
      * still RENDERED — valid blocks are drawn, the missing regions stay
      * blank on the cleaned image — so a single bad block no longer skips the
-     * whole page. Set by [TranslationBlockValidation.applyTo]; the render
+     * whole page. The render
      * gates in [eu.kanade.translation.processing.TranslationProcessor] admit READY and PARTIAL alike.
      */
     const val PARTIAL = "PARTIAL"

@@ -35,11 +35,11 @@ import eu.kanade.tachiyomi.ui.reader.TranslationSettingsState
 import tachiyomi.domain.translation.ColorizationModel
 import tachiyomi.domain.translation.ColorizationQualityPreset
 import tachiyomi.domain.translation.NeuralInpaintModel
-import tachiyomi.domain.translation.UpscalingModel
-import kotlin.math.roundToInt
 import tachiyomi.domain.translation.OcrModel
+import tachiyomi.domain.translation.UpscalingModel
 import tachiyomi.i18n.at.ATMR
 import tachiyomi.presentation.core.i18n.stringResource
+import kotlin.math.roundToInt
 
 @Composable
 internal fun TranslationOcrInpaintSection(

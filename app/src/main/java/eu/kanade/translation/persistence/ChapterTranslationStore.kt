@@ -707,7 +707,7 @@ class ChapterTranslationStore internal constructor(
     }
 
     companion object {
-        /** Open mechanics live on the opener collaborator; these shells keep existing callers unaffected. */
+        // Open mechanics live on the opener collaborator; these shells keep existing callers unaffected.
 
         /** Reads only the small manifest header; page snapshots stay unopened. */
         internal fun probeArtifactManifest(parent: UniFile, fileName: String): ArtifactManifestProbe =

@@ -1485,7 +1485,7 @@ class ColorizationAuditTest {
             )
 
             File(outDir, "npu_stack_report.json").writeText(report.toString(2))
-            Log.i(TAG, "[NPU_STACK] DONE ${report}")
+            Log.i(TAG, "[NPU_STACK] DONE $report")
         } finally {
             poolBmp.recycle()
             weekBmp.recycle()

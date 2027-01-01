@@ -50,7 +50,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-/**
+/*
  * Single-page translation coordinator for reader viewport demands.
  *
  * Enforces:

@@ -363,88 +363,87 @@ class FumetoTranslateEngine : TextTranslator {
 
                 val stepResult = decoder.run(inputs)
                 try {
-
-                val logitsTensor = stepResult[0] as OnnxTensor
-                val vocabSize = logitsTensor.info.shape[1].toInt()
-                val logits = logitsTensor.floatBuffer
-                val updatedPasts = Array(DECODER_LAYERS * 2) { layer ->
-                    (stepResult[1 + layer] as OnnxTensor).floatBuffer
-                }
-
-                val nextBeams = HashMap<Int, List<Beam>>()
-                val gatherRows = ArrayList<Int>()
-                var offset = 0
-                for (lineIndex in alive) {
-                    val beamCount = lineBeams[lineIndex].size
-                    val beamLogProbs = Array(beamCount) { beamIndex ->
-                        val rowBase = (offset + beamIndex) * vocabSize
-                        val rowLogits = FloatArray(vocabSize) { logits.get(rowBase + it) }
-                        FumetoBeamSearch.logSoftmax(rowLogits)
-                    }
-                    val frontier = lineBeams[lineIndex]
-                    val selection = FumetoBeamSearch.selectLine(
-                        beamLogProbs.toList(),
-                        DoubleArray(beamCount) { frontier[it].score },
-                        IntArray(beamCount) { frontier[it].seq.size },
-                        BEAM_WIDTH,
-                        EOS_ID,
-                        LENGTH_PENALTY,
-                    )
-                    for (candidate in selection.finished) {
-                        finished[lineIndex].add(candidate.normalizedScore to frontier[candidate.beamIndex].seq)
+                    val logitsTensor = stepResult[0] as OnnxTensor
+                    val vocabSize = logitsTensor.info.shape[1].toInt()
+                    val logits = logitsTensor.floatBuffer
+                    val updatedPasts = Array(DECODER_LAYERS * 2) { layer ->
+                        (stepResult[1 + layer] as OnnxTensor).floatBuffer
                     }
 
-                    val lineDone = if (selection.alive.isEmpty()) {
-                        // Degenerate all-EOS frontier: finished holds the line's output.
-                        finished[lineIndex].isNotEmpty()
-                    } else {
-                        // No beam has emitted EOS in early steps; the rule is
-                        // false for finishedCount < width regardless of sentinel.
-                        val bestFinished = finished[lineIndex].maxOfOrNull { it.first } ?: Double.NEGATIVE_INFINITY
-                        val bestAlive = selection.alive.maxOf { it.score }
-                        FumetoBeamSearch.isLineDone(
-                            width = BEAM_WIDTH,
-                            finishedCount = finished[lineIndex].size,
-                            bestFinished = bestFinished,
-                            bestAliveScore = bestAlive,
-                            step = step,
-                            alpha = LENGTH_PENALTY,
+                    val nextBeams = HashMap<Int, List<Beam>>()
+                    val gatherRows = ArrayList<Int>()
+                    var offset = 0
+                    for (lineIndex in alive) {
+                        val beamCount = lineBeams[lineIndex].size
+                        val beamLogProbs = Array(beamCount) { beamIndex ->
+                            val rowBase = (offset + beamIndex) * vocabSize
+                            val rowLogits = FloatArray(vocabSize) { logits.get(rowBase + it) }
+                            FumetoBeamSearch.logSoftmax(rowLogits)
+                        }
+                        val frontier = lineBeams[lineIndex]
+                        val selection = FumetoBeamSearch.selectLine(
+                            beamLogProbs.toList(),
+                            DoubleArray(beamCount) { frontier[it].score },
+                            IntArray(beamCount) { frontier[it].seq.size },
+                            BEAM_WIDTH,
+                            EOS_ID,
+                            LENGTH_PENALTY,
                         )
-                    }
+                        for (candidate in selection.finished) {
+                            finished[lineIndex].add(candidate.normalizedScore to frontier[candidate.beamIndex].seq)
+                        }
 
-                    if (!lineDone) {
-                        val expanded = selection.alive.map { candidate ->
-                            Beam(
-                                frontier[candidate.beamIndex].seq + candidate.tokenId,
-                                candidate.score,
+                        val lineDone = if (selection.alive.isEmpty()) {
+                            // Degenerate all-EOS frontier: finished holds the line's output.
+                            finished[lineIndex].isNotEmpty()
+                        } else {
+                            // No beam has emitted EOS in early steps; the rule is
+                            // false for finishedCount < width regardless of sentinel.
+                            val bestFinished = finished[lineIndex].maxOfOrNull { it.first } ?: Double.NEGATIVE_INFINITY
+                            val bestAlive = selection.alive.maxOf { it.score }
+                            FumetoBeamSearch.isLineDone(
+                                width = BEAM_WIDTH,
+                                finishedCount = finished[lineIndex].size,
+                                bestFinished = bestFinished,
+                                bestAliveScore = bestAlive,
+                                step = step,
+                                alpha = LENGTH_PENALTY,
                             )
                         }
-                        nextBeams[lineIndex] = expanded
-                        for (candidate in selection.alive) gatherRows.add(offset + candidate.beamIndex)
+
+                        if (!lineDone) {
+                            val expanded = selection.alive.map { candidate ->
+                                Beam(
+                                    frontier[candidate.beamIndex].seq + candidate.tokenId,
+                                    candidate.score,
+                                )
+                            }
+                            nextBeams[lineIndex] = expanded
+                            for (candidate in selection.alive) gatherRows.add(offset + candidate.beamIndex)
+                        }
+                        offset += beamCount
                     }
-                    offset += beamCount
-                }
 
-                if (nextBeams.isEmpty()) {
-                    alive = emptyList()
-                    break
-                }
+                    if (nextBeams.isEmpty()) {
+                        alive = emptyList()
+                        break
+                    }
 
-                // Beam rows follow the surviving beams of the still-alive lines.
-                val pastFloats = HEADS * (step + 1) * HEAD_DIM
-                val nextPasts = Array(DECODER_LAYERS * 2) { FloatArray(gatherRows.size * pastFloats) }
-                for (layer in 0 until DECODER_LAYERS * 2) {
-                    val source = updatedPasts[layer]
-                    for ((destinationRow, sourceRow) in gatherRows.withIndex()) {
-                        val sourceBase = sourceRow * pastFloats
-                        for (i in 0 until pastFloats) {
-                            nextPasts[layer][destinationRow * pastFloats + i] = source.get(sourceBase + i)
+                    // Beam rows follow the surviving beams of the still-alive lines.
+                    val pastFloats = HEADS * (step + 1) * HEAD_DIM
+                    val nextPasts = Array(DECODER_LAYERS * 2) { FloatArray(gatherRows.size * pastFloats) }
+                    for (layer in 0 until DECODER_LAYERS * 2) {
+                        val source = updatedPasts[layer]
+                        for ((destinationRow, sourceRow) in gatherRows.withIndex()) {
+                            val sourceBase = sourceRow * pastFloats
+                            for (i in 0 until pastFloats) {
+                                nextPasts[layer][destinationRow * pastFloats + i] = source.get(sourceBase + i)
+                            }
                         }
                     }
-                }
-                pasts = nextPasts
-                nextBeams.forEach { (lineIndex, beams) -> lineBeams[lineIndex] = beams }
-                alive = alive.filter { it in nextBeams }
+                    pasts = nextPasts
+                    nextBeams.forEach { (lineIndex, beams) -> lineBeams[lineIndex] = beams }
+                    alive = alive.filter { it in nextBeams }
                 } finally {
                     stepResult.close()
                 }

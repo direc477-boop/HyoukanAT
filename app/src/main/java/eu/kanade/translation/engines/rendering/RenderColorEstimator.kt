@@ -87,7 +87,7 @@ object RenderColorEstimator {
         return (0xFFL shl 24) or (r.toLong() shl 16) or (g.toLong() shl 8) or b.toLong()
     }
 
-    /**
+    /*
      * WCAG 2.1 contrast ratio (1.0..21.0) between two colors. Uses the proper
      * sRGB-relative luminance: linearize each channel via the sRGB gamma, then
      * weighted sum, then `(Lmax+0.05)/(Lmin+0.05)`. Inputs are sRGB in 0..255.

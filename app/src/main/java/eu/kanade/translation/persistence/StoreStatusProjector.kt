@@ -299,7 +299,7 @@ internal object ChapterPageReconciler {
     }
 }
 
-/**
+/*
  * Durable-only projections of a [PageArtifactRecord] (Phase 7 S8): both
  * answers derive exclusively from the manifest record when no live page
  * snapshot is available, so they share one committed/display-state

@@ -360,11 +360,12 @@ internal class LiteRtMangaColorizationEngine(
         fun createGpuFp16(
             context: Context,
             preferences: TranslationPreferences? = null,
+            ffdnetEngine: FfdnetDenoiserEngine? = FfdnetDenoiserEngine(context),
         ): LiteRtMangaColorizationEngine = LiteRtMangaColorizationEngine(
             context = context,
             preferences = preferences,
             mode = Mode.GPU_FP16,
-            ffdnetEngine = FfdnetDenoiserEngine(context),
+            ffdnetEngine = ffdnetEngine,
         )
     }
 }

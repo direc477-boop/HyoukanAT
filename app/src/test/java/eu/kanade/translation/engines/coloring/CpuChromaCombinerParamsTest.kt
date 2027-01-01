@@ -113,12 +113,20 @@ class CpuChromaCombinerParamsTest {
         // Pixel 0: black ink stroke (0.05) where low-res generator blurred to mid-gray (0.45)
         // Pixel 1: medium-gray screentone (0.50) where generator relit to bright warm blonde (0.94, 0.82, 0.52)
         val orig = floatArrayOf(
-            0.05f, 0.05f, 0.05f,
-            0.50f, 0.50f, 0.50f,
+            0.05f,
+            0.05f,
+            0.05f,
+            0.50f,
+            0.50f,
+            0.50f,
         )
         val colored = floatArrayOf(
-            0.45f, 0.45f, 0.45f,
-            0.94f, 0.82f, 0.52f,
+            0.45f,
+            0.45f,
+            0.45f,
+            0.94f,
+            0.82f,
+            0.52f,
         )
 
         val merged = CpuChromaCombiner.merge(

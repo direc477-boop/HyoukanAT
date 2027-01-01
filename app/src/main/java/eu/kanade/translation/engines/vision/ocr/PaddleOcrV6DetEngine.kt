@@ -181,8 +181,8 @@ class PaddleOcrV6DetEngine : Closeable {
         }
     }
 
-    /**
-     * Detect text lines in [crop]. Returns boxes in **crop pixel coords**
+    /*
+     * Detect text lines in [crop]. Returns boxes in crop pixel coords
      * (already back-projected from the model's resized map space).
      */
 

@@ -26,7 +26,7 @@ import kotlin.math.sqrt
  * (`SRVGGNetCompact` and `SPAN` architectures) with 2D halo tiling.
  *
  * Runtime priority per model:
- * 1. Optional LiteRT `.tflite` FP16 (`LiteRtVisionRunner`: NPU/GPU -> CPU XNNPACK) when bundled.
+ * 1. Optional quantized LiteRT `.tflite` W8A8/W8A16 (`LiteRtVisionRunner`: NPU/GPU -> CPU XNNPACK) when bundled.
  * 2. Bundled ONNX Runtime `.onnx` FP32 (CPU XNNPACK via [OnnxRuntimeProvider]).
  */
 internal class MultiModelUpscalingEngine(
@@ -115,12 +115,12 @@ internal class MultiModelUpscalingEngine(
         require(!source.isRecycled) { "Source bitmap is already recycled" }
         val rawSrcW = source.width
         val rawSrcH = source.height
-        require(rawSrcW > 0 && rawSrcH > 0) { "Source bitmap dimensions must be positive (${rawSrcW}x${rawSrcH})" }
+        require(rawSrcW > 0 && rawSrcH > 0) { "Source bitmap dimensions must be positive (${rawSrcW}x$rawSrcH)" }
 
         val (srcW, srcH) = computeWorkingInputSize(rawSrcW, rawSrcH, scale)
         val workingSource = if (srcW != rawSrcW || srcH != rawSrcH) {
             logcat(LogPriority.INFO) {
-                "[Upscaler] Pre-scaling wide/large page ${rawSrcW}x${rawSrcH} -> ${srcW}x${srcH} before ${scale}x super-resolution"
+                "[Upscaler] Pre-scaling wide/large page ${rawSrcW}x$rawSrcH -> ${srcW}x$srcH before ${scale}x super-resolution"
             }
             Bitmap.createScaledBitmap(source, srcW, srcH, true)
         } else {
@@ -133,7 +133,7 @@ internal class MultiModelUpscalingEngine(
         if (outPixels > PageUpscalingEngine.MAX_OUTPUT_PIXELS) {
             if (workingSource !== source && !workingSource.isRecycled) workingSource.recycle()
             throw IllegalArgumentException(
-                "Upscaled output ${outW}x${outH} ($outPixels px) exceeds limit ${PageUpscalingEngine.MAX_OUTPUT_PIXELS} px",
+                "Upscaled output ${outW}x$outH ($outPixels px) exceeds limit ${PageUpscalingEngine.MAX_OUTPUT_PIXELS} px",
             )
         }
 
@@ -577,7 +577,7 @@ internal class MultiModelUpscalingEngine(
          * pre-scaled (e.g. -> 2048x1024 -> 8192x4096 at 4x) instead of failing.
          */
         fun computeWorkingInputSize(srcW: Int, srcH: Int, scale: Int): Pair<Int, Int> {
-            require(srcW > 0 && srcH > 0) { "Source dimensions must be positive (${srcW}x${srcH})" }
+            require(srcW > 0 && srcH > 0) { "Source dimensions must be positive (${srcW}x$srcH)" }
             require(scale > 0) { "Scale must be positive ($scale)" }
             val maxDim = maxInputDimensionForScale(scale)
             val maxInputPixels = PageUpscalingEngine.MAX_OUTPUT_PIXELS / (scale.toLong() * scale.toLong())

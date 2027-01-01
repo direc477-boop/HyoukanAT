@@ -10,7 +10,6 @@ import eu.kanade.translation.engines.coloring.FfdnetDenoiserEngine
 import eu.kanade.translation.engines.coloring.LiteRtMangaColorizationEngine
 import eu.kanade.translation.engines.coloring.NpuMangaColorizationEngine
 import eu.kanade.translation.engines.coloring.PageColorizationEngine
-import tachiyomi.domain.translation.ColorizationQualityPreset
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -20,6 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import tachiyomi.core.common.preference.InMemoryPreferenceStore
 import tachiyomi.core.common.preference.InMemoryPreferenceStore.InMemoryPreference
+import tachiyomi.domain.translation.ColorizationQualityPreset
 import tachiyomi.domain.translation.TranslationPreferences
 import java.io.File
 import java.io.FileOutputStream
@@ -275,7 +275,7 @@ class ExclusiveColorizationAuditTest {
             val vals = JSONArray()
             for (p in pages) {
                 val refFile = File(outDir, "${p.tag}_litert_gpu_fp16_bilateral.jpg")
-                val candFile = File(outDir, "${p.tag}_${bName}.jpg")
+                val candFile = File(outDir, "${p.tag}_$bName.jpg")
                 if (refFile.exists() && candFile.exists()) {
                     val psnr = computePsnr(refFile, candFile)
                     vals.put(JSONObject().put("tag", p.tag).put("psnrDb", psnr))
@@ -605,7 +605,7 @@ class ExclusiveColorizationAuditTest {
                     val pss = currentPssMb()
                     val stats = measureChromaStats(colored)
                     if (saveAll) {
-                        saveJpeg(colored, File(outDir, "${p.tag}_${name}.jpg"), quality = 90)
+                        saveJpeg(colored, File(outDir, "${p.tag}_$name.jpg"), quality = 90)
                     }
                     arr.put(
                         JSONObject()
@@ -616,7 +616,7 @@ class ExclusiveColorizationAuditTest {
                             .put("colorfulPct", stats.colorfulPct)
                             .put("stamp", engine.currentStamp() ?: JSONObject.NULL),
                     )
-                    Log.i(TAG, "[$name ${idx + 1}/${pages.size}] ${p.tag} ms=${ms} chroma=${"%.1f".format(stats.meanChroma)} colorful=${"%.1f".format(stats.colorfulPct)}% pss=${pss.toInt()}MB")
+                    Log.i(TAG, "[$name ${idx + 1}/${pages.size}] ${p.tag} ms=$ms chroma=${"%.1f".format(stats.meanChroma)} colorful=${"%.1f".format(stats.colorfulPct)}% pss=${pss.toInt()}MB")
                 } catch (t: Throwable) {
                     arr.put(JSONObject().put("tag", p.tag).put("error", "${t::class.java.simpleName}: ${t.message}"))
                     Log.e(TAG, "[$name] failed on ${p.tag}", t)

@@ -417,7 +417,7 @@ internal class TranslationProcessor(
 
     /**
      * Upscale-only primitive for a textless page when upscaling is enabled without
-     * colorization: decodes the original, skips blank spacer strips, runs 4x
+     * colorization: decodes the original, skips blank spacer strips, runs 2x/4x
      * super-resolution, and publishes a verified cleaned image while keeping the
      * page in its [isTextlessTerminal] state.
      */
@@ -836,8 +836,43 @@ internal class TranslationProcessor(
     }
 
     /**
+     * Persists an already-computed 1x colored bitmap when [colorize] deferred
+     * disk publication (`companionDir = null`) for a downstream [upscale] pass
+     * that subsequently failed. Prevents committing `coloringStatus = READY`
+     * with a null [PageTranslation.coloredImageName].
+     */
+    internal suspend fun persistFallbackColoredImageIfNeeded(
+        pageKey: String,
+        page: PageTranslation,
+        companionDir: UniFile?,
+    ) {
+        if (page.coloringStatus != StageStatus.READY) return
+        val colored = page.coloredBitmap ?: return
+        if (page.coloredImageName != null) return
+        val dir = companionDir ?: return
+        val publication = cleanedPublication ?: return
+        try {
+            val written = withContext(Dispatchers.IO) {
+                publication.writeVerifiedColoredImage(dir, pageKey, colored)
+            }
+            page.coloredImageName = written.name
+            page.coloredImageContentHash = written.contentSha256
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (t: Throwable) {
+            logcat(LogPriority.WARN, t) {
+                "TranslationProcessor: fallback colored image publication failed for $pageKey"
+            }
+            page.coloredImageName = null
+            page.coloredImageContentHash = null
+            page.coloringStatus = StageStatus.FAILED
+            page.coloringError = "Colored image publication failed"
+        }
+    }
+
+    /**
      * Upscales [base] (the colored bitmap if present; the cleaned bitmap otherwise)
-     * using [upscalingEngine] by 4x. Enforces zero silent fallback: an unprovisioned
+     * using [upscalingEngine] (2x or 4x). Enforces zero silent fallback: an unprovisioned
      * or failing engine throws an explicit exception.
      */
     suspend fun upscale(
@@ -851,7 +886,7 @@ internal class TranslationProcessor(
         page.upscalingStatus = StageStatus.RUNNING
         if (!upscalingEngine.isAvailable()) {
             val initFailure = upscalingEngine.initializationError()
-                ?: "QuickSRNet upscaling engine unavailable"
+                ?: "Upscaling engine unavailable"
             page.upscalingStatus = StageStatus.FAILED
             logcat(LogPriority.ERROR) { "TranslationProcessor: upscaling unavailable for page $pageKey: $initFailure" }
             throw IllegalStateException("Upscaling failed for page $pageKey: $initFailure")
@@ -1131,7 +1166,12 @@ internal class TranslationProcessor(
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (t: Throwable) {
-                        logcat(LogPriority.WARN, t) { "TranslationProcessor: upscaling failed for $pageKey; continuing without upscale" }
+                        if (t is VirtualMachineError || t is ThreadDeath) throw t
+                        page!!.upscalingStatus = StageStatus.FAILED
+                        logcat(LogPriority.WARN, t) {
+                            "TranslationProcessor: upscaling failed for $pageKey; continuing without upscale"
+                        }
+                        persistFallbackColoredImageIfNeeded(pageKey, page!!, companionDir)
                     }
                 }
                 // TachiyomiAT: the candidate is assembled; remaining work is
@@ -1160,12 +1200,14 @@ internal class TranslationProcessor(
                             current.coloringError = "Single-page colorization timed out"
                         }
                         "UPSCALE" -> {
-                            if (current.isTextlessTerminal) {
+                            current.upscalingStatus = StageStatus.FAILED
+                            if (
+                                current.isTextlessTerminal &&
+                                current.coloringStatus != StageStatus.PENDING &&
+                                current.coloringStatus != StageStatus.SKIPPED
+                            ) {
                                 current.coloringStatus = StageStatus.FAILED
                                 current.coloringError = "Single-page upscaling timed out"
-                            } else {
-                                current.translationStatus = StageStatus.FAILED
-                                current.translationError = "Single-page upscaling timed out"
                             }
                         }
                         else -> {

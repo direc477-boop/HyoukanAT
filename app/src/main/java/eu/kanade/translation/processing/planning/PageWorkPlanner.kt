@@ -92,9 +92,11 @@ object PageWorkPlanner {
             // fingerprint evidence, and identity-unavailable coloring is
             // never asserted valid — an explicit translation then reworks
             // the page (OCR/translate/render run).
-            page?.isColorizeOnlyComplete == true &&
-            page.sourceFingerprint != null &&
-            page.sourceFingerprint == input.sourceFingerprint ||
+            (
+                page?.isColorizeOnlyComplete == true &&
+                    page.sourceFingerprint != null &&
+                    page.sourceFingerprint == input.sourceFingerprint
+                ) ||
             artifact?.ocr?.status == ArtifactStageStatus.TEXTLESS
 
         val evidence = BatchStage.entries.associateWith { stage ->
@@ -300,10 +302,8 @@ object PageWorkPlanner {
             !evidence.payloadValid ->
                 dependencyOrRun(stage, StageReasonCode.MISSING_PAYLOAD, prior)
 
-            evidence.expectedFingerprint != null &&
-                evidence.fingerprint == null ||
-                evidence.expectedSourceFingerprint != null &&
-                evidence.sourceFingerprint == null ->
+            (evidence.expectedFingerprint != null && evidence.fingerprint == null) ||
+                (evidence.expectedSourceFingerprint != null && evidence.sourceFingerprint == null) ->
                 dependencyOrRun(stage, StageReasonCode.UNKNOWN_PROVENANCE, prior)
 
             !fingerprintMatches(evidence) ->

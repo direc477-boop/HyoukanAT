@@ -66,9 +66,6 @@ import eu.kanade.presentation.manga.components.StopRereadDialog
 import eu.kanade.presentation.manga.components.TranslationProgressSheet
 import eu.kanade.presentation.more.settings.screen.SettingsEhRoute
 import eu.kanade.presentation.more.settings.screen.SettingsTranslationRoute
-import eu.kanade.translation.model.TranslationProgressSnapshot
-import tachiyomi.i18n.at.ATMR
-import tachiyomi.presentation.core.i18n.stringResource
 import eu.kanade.presentation.theme.TachiyomiTheme
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.Source
@@ -80,6 +77,7 @@ import eu.kanade.tachiyomi.ui.browse.source.SmartSearchConfig
 import eu.kanade.tachiyomi.ui.manga.merged.EditMergedSettingsDialog
 import eu.kanade.tachiyomi.ui.setting.addSettingsRoute
 import eu.kanade.tachiyomi.util.system.openInBrowser
+import eu.kanade.translation.model.TranslationProgressSnapshot
 import exh.source.anyIs
 import exh.source.getMainSource
 import exh.source.isEhBasedSource
@@ -110,7 +108,9 @@ import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.at.ATMR
 import tachiyomi.i18n.kmk.KMR
+import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen
 import tachiyomi.source.local.isLocal
 

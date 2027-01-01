@@ -159,8 +159,8 @@ internal class SharedTransportState {
  * Fake provider HTTP transport ([TextTranslator]) shared by the single-page
  * HTTP phase and the batch standard translation lane. Hosts the PROVIDER_START
  * / PROVIDER_END barriers and records the exactly-once paid-call oracle.
- * Sets `block.translation = "tr-" + text` on every block so
- * TranslationBlockValidation.applyTo lands READY.
+ * Sets `block.translation = "tr-" + text` on every block so the translation
+ * stage lands READY.
  *
  * Per-page lane serialization (design-note determinism, no sleeps/polling):
  * production's remote lane overlaps the page's inpaint/publish with its

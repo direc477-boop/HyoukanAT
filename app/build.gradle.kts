@@ -55,7 +55,10 @@ android {
             ?: providers.gradleProperty("models.skip").orNull?.toBoolean()
             ?: false
         if (excludeModels) {
-            ignoreAssetsPattern = "models:!.svn:!.git:.*:!CVS"
+            ignoreAssetsPatterns += "models"
+        }
+        if (providers.gradleProperty("includeFumeto").orNull?.toBoolean() != true) {
+            ignoreAssetsPatterns += "fumeto"
         }
     }
 
@@ -149,12 +152,6 @@ android {
             } else {
                 include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
             }
-        }
-    }
-
-    androidResources {
-        if (providers.gradleProperty("includeFumeto").orNull?.toBoolean() != true) {
-            ignoreAssetsPatterns += "fumeto"
         }
     }
 

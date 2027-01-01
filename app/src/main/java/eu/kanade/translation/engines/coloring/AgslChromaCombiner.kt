@@ -24,6 +24,15 @@ internal object AgslChromaCombiner {
     val supported: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
+    private val combineLock = Any()
+    private val combineThread: HandlerThread by lazy {
+        HandlerThread("mcv2-agsl-combine").apply {
+            isDaemon = true
+            start()
+        }
+    }
+    private val combineHandler: Handler by lazy { Handler(combineThread.looper) }
+
     /** Renders at [mergeWidth]x[mergeHeight]; throws on GPU failure so the caller falls back to CPU. */
     fun combine(
         source: Bitmap,
@@ -31,13 +40,10 @@ internal object AgslChromaCombiner {
         mergeWidth: Int,
         mergeHeight: Int,
         postParams: ColorizationPostParams = ColorizationPostParams(),
-    ): Bitmap {
-        var thread: HandlerThread? = null
+    ): Bitmap = synchronized(combineLock) {
         var renderer: HardwareRenderer? = null
         var reader: ImageReader? = null
         try {
-            thread = HandlerThread("mcv2-agsl-combine").apply { start() }
-            val handler = Handler(thread.looper)
             renderer = HardwareRenderer()
             reader = ImageReader.newInstance(
                 mergeWidth,
@@ -47,7 +53,7 @@ internal object AgslChromaCombiner {
                 HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE,
             )
             val frameShown = CountDownLatch(1)
-            reader.setOnImageAvailableListener({ frameShown.countDown() }, handler)
+            reader.setOnImageAvailableListener({ frameShown.countDown() }, combineHandler)
             renderer.setSurface(reader.surface)
             // uOrigSize is the render-target size, so the full-resolution source must be
             // scaled into that space by its shader local matrix — BitmapShader alone would
@@ -73,7 +79,7 @@ internal object AgslChromaCombiner {
             renderer.setContentRoot(node)
             renderer.createRenderRequest().syncAndDraw()
             check(frameShown.await(5, TimeUnit.SECONDS)) { "chroma combine frame never produced" }
-            val image = reader.acquireLatestImage()
+            val image = checkNotNull(reader.acquireLatestImage()) { "chroma combine image is null" }
             try {
                 val hardwareBuffer = checkNotNull(image.hardwareBuffer) { "chroma combine image has no buffer" }
                 try {
@@ -96,7 +102,6 @@ internal object AgslChromaCombiner {
             runCatching { renderer?.setSurface(null) }
             runCatching { renderer?.destroy() }
             runCatching { reader?.close() }
-            runCatching { thread?.quitSafely() }
         }
     }
 
